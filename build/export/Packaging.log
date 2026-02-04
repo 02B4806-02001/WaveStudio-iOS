@@ -1,0 +1,115 @@
+2026-01-31 09:02:04 +0000 [MT] Initial pipeline context: <IDEDistributionProcessingPipelineContext: 0x8d8d11b00; archive(resolved)="<IDEArchive: 0x8d60374f0>", distributionTask(resolved)="2", distributionDestination(resolved)="1", distributionMethod(resolved)="<IDEDistributionMethodDevelopmentSigned: 0x8d658fa60>", team(resolved)="<IDEProvisioningBasicTeam: 0x8d60e90e0; teamID='G9J4G5987T', teamName='Jerethon Lu'>">
+	Chain (14, self inclusive):
+	<IDEDistributionProcessingPipelineContext: 0x8d8d11b00; archive = "<IDEArchive: 0x8d60374f0>", distributionMethod="<IDEDistributionMethodDevelopmentSigned: 0x8d658fa60>", team="<IDEProvisioningBasicTeam: 0x8d60e90e0; teamID='G9J4G5987T', teamName='Jerethon Lu'>">
+	<IDEDistributionProcessingPipelineContext: 0x8d8d11e00; archive = "<IDEArchive: 0x8d60374f0>", distributionMethod="<IDEDistributionMethodDevelopmentSigned: 0x8d658fa60>", team="<IDEProvisioningBasicTeam: 0x8d60e90e0; teamID='G9J4G5987T', teamName='Jerethon Lu'>">
+	<IDEDistributionContext: 0x8d6146580; archive = "<IDEArchive: 0x8d60374f0>", distributionMethod="<IDEDistributionMethodDevelopmentSigned: 0x8d658fa60>", team="<IDEProvisioningBasicTeam: 0x8d60e90e0; teamID='G9J4G5987T', teamName='Jerethon Lu'>">
+	<IDEDistributionContext: 0x8d6145680; archive = "<IDEArchive: 0x8d60374f0>", distributionMethod="<IDEDistributionMethodDevelopmentSigned: 0x8d658fa60>", team="<IDEProvisioningBasicTeam: 0x8d60e90e0; teamID='G9J4G5987T', teamName='Jerethon Lu'>">
+	<IDEDistributionContext: 0x8d6145400; archive = "<IDEArchive: 0x8d60374f0>", distributionMethod="<IDEDistributionMethodDevelopmentSigned: 0x8d658fa60>", team="<IDEProvisioningBasicTeam: 0x8d60e90e0; teamID='G9J4G5987T', teamName='Jerethon Lu'>">
+	<IDEDistributionContext: 0x8d6145180; archive = "<IDEArchive: 0x8d60374f0>", distributionMethod="<IDEDistributionMethodDevelopmentSigned: 0x8d658fa60>", team="<IDEProvisioningBasicTeam: 0x8d60e90e0; teamID='G9J4G5987T', teamName='Jerethon Lu'>">
+	<IDEDistributionContext: 0x8d6144f00; archive = "<IDEArchive: 0x8d60374f0>", distributionMethod="<IDEDistributionMethodDevelopmentSigned: 0x8d658fa60>", team="<IDEProvisioningBasicTeam: 0x8d60e90e0; teamID='G9J4G5987T', teamName='Jerethon Lu'>">
+	<IDEDistributionContext: 0x8d6144c80; archive = "<IDEArchive: 0x8d60374f0>", distributionMethod="<IDEDistributionMethodDevelopmentSigned: 0x8d658fa60>", team="<IDEProvisioningBasicTeam: 0x8d60e90e0; teamID='G9J4G5987T', teamName='Jerethon Lu'>">
+	<IDEDistributionContext: 0x8d6144a00; archive = "<IDEArchive: 0x8d60374f0>", distributionMethod="<IDEDistributionMethodDevelopmentSigned: 0x8d658fa60>", team="<IDEProvisioningBasicTeam: 0x8d60e90e0; teamID='G9J4G5987T', teamName='Jerethon Lu'>">
+	<IDEDistributionContext: 0x8d6144780; archive = "<IDEArchive: 0x8d60374f0>", distributionMethod="<IDEDistributionMethodDevelopmentSigned: 0x8d658fa60>", team="(null)">
+	<IDEDistributionContext: 0x8d6144500; archive = "<IDEArchive: 0x8d60374f0>", distributionMethod="<IDEDistributionMethodDevelopmentSigned: 0x8d658fa60>", team="(null)">
+	<IDEDistributionContext: 0x8d6144280; archive = "<IDEArchive: 0x8d60374f0>", distributionMethod="<IDEDistributionMethodDevelopmentSigned: 0x8d658fa60>", team="(null)">
+	<IDEDistributionContext: 0x8d6144000; archive = "<IDEArchive: 0x8d60374f0>", distributionMethod="<IDEDistributionMethodDevelopmentSigned: 0x8d658fa60>", team="(null)">
+	<IDEDistributionContext: 0x100a3fc30; archive = "<IDEArchive: 0x8d60374f0>", distributionMethod="(null)", team="(null)">
+</IDEDistributionProcessingPipelineContext: 0x8d8d11b00>
+2026-01-31 09:02:04 +0000 [MT] Processing step: IDEDistributionCreateDestRootStep
+2026-01-31 09:02:04 +0000 [MT] Processing step: IDEDistributionCopyItemStep
+2026-01-31 09:02:04 +0000 [MT] Running /usr/bin/ditto '-V' '/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.xcarchive/Products/Applications/Oscope.app' '/var/folders/m2/lvksnvyn69301y898r7xg_240000gp/T/XcodeDistPipeline.~~~208Hcd/Root/Payload/Oscope.app'
+2026-01-31 09:02:04 +0000  >>> Copying /Users/leleli/Downloads/Xcode/Oscope/build/Oscope.xcarchive/Products/Applications/Oscope.app 
+2026-01-31 09:02:04 +0000  copying file ./_CodeSignature/CodeResources ... 
+2026-01-31 09:02:04 +0000  2111 bytes for ./_CodeSignature/CodeResources
+2026-01-31 09:02:04 +0000  copying file ./Oscope ... 
+2026-01-31 09:02:04 +0000  510528 bytes for ./Oscope
+2026-01-31 09:02:04 +0000  copying file ./embedded.mobileprovision ... 
+2026-01-31 09:02:04 +0000  12290 bytes for ./embedded.mobileprovision
+2026-01-31 09:02:04 +0000  copying file ./Info.plist ... 
+2026-01-31 09:02:04 +0000  1212 bytes for ./Info.plist
+2026-01-31 09:02:04 +0000  copying file ./PkgInfo ... 
+2026-01-31 09:02:04 +0000  8 bytes for ./PkgInfo
+2026-01-31 09:02:04 +0000 [MT] /usr/bin/ditto exited with 0
+2026-01-31 09:02:04 +0000 [MT] Processing step: IDEDistributionEmbedProfileStep
+2026-01-31 09:02:04 +0000 [MT] Processing step: IDEDistributionInfoPlistStep
+2026-01-31 09:02:04 +0000 [MT] Skipping step: IDEDistributionInfoPlistStep because it said so
+2026-01-31 09:02:04 +0000 [MT] Processing step: IDEDistributionAppThinningPlistStep
+2026-01-31 09:02:04 +0000 [MT] Skipping step: IDEDistributionAppThinningPlistStep because it said so
+2026-01-31 09:02:04 +0000 [MT] Processing step: IDEDistributionSymbolsStep
+2026-01-31 09:02:04 +0000 [MT] Skipping step: IDEDistributionSymbolsStep because it said so
+2026-01-31 09:02:04 +0000 [MT] Processing step: IDEDistributionAppThinningStep
+2026-01-31 09:02:04 +0000 [MT] Skipping step: IDEDistributionAppThinningStep because it said so
+2026-01-31 09:02:04 +0000 [MT] Processing step: IDEDistributionArchThinningStep
+2026-01-31 09:02:04 +0000 [MT] Archs to thin for item /Users/leleli/Downloads/Xcode/Oscope/build/Oscope.xcarchive/Products/Applications/Oscope.app are []
+2026-01-31 09:02:04 +0000 [MT] Processing step: IDEDistributionODRStep
+2026-01-31 09:02:04 +0000 [MT] Processing step: IDEDistributionStripXattrsStep
+2026-01-31 09:02:04 +0000 [MT] Skipping stripping extended attributes because the codesign step will strip them.
+2026-01-31 09:02:04 +0000 [MT] Processing step: IDEDistributionCodesignStep
+2026-01-31 09:02:04 +0000 [MT] Entitlements for <IDEDistributionItem: 0x8d607abe0; bundleID='com.st.Oscope', path='<DVTFilePath:0x8d60793e0:'/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.xcarchive/Products/Applications/Oscope.app'>', codeSigningInfo='<_DVTCodeSigningInformation_Path: 0x8d607a6a0; isSigned='1', isAdHocSigned='0', signingCertificate='<DVTSigningCertificate: 0x8d67d39c0; name='Apple Development: pandoraduke@sina.com (N6Z4FCUT3M)', hash='86A07ACA5076A6C4B8B0014B7389917D83D28502', serialNumber='5F3D96FAFD8D11613A970095AC6EFEC5', certificateKinds='(
+    "1.2.840.113635.100.6.1.12",
+    "1.2.840.113635.100.6.1.2"
+), issueDate='2025-04-05 15:02:56 +0000''>', entitlements='{
+    "application-identifier" = "G9J4G5987T.com.st.Oscope";
+    "com.apple.developer.team-identifier" = G9J4G5987T;
+    "get-task-allow" = 1;
+}', teamID='G9J4G5987T', identifier='com.st.Oscope', executablePath='<DVTFilePath:0x8d607a760:'/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.xcarchive/Products/Applications/Oscope.app/Oscope'>', hardenedRuntime='0'>'>: {
+    "application-identifier" = "G9J4G5987T.com.st.Oscope";
+    "com.apple.developer.team-identifier" = G9J4G5987T;
+    "get-task-allow" = 1;
+}
+2026-01-31 09:02:04 +0000 [MT] Associated App Clip Identifiers Filter: Skipping because "com.apple.developer.associated-appclip-app-identifiers" is not present
+2026-01-31 09:02:04 +0000 [MT] Entitlements for <IDEDistributionItem: 0x8d607abe0; bundleID='com.st.Oscope', path='<DVTFilePath:0x8d60793e0:'/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.xcarchive/Products/Applications/Oscope.app'>', codeSigningInfo='<_DVTCodeSigningInformation_Path: 0x8d607a6a0; isSigned='1', isAdHocSigned='0', signingCertificate='<DVTSigningCertificate: 0x8d67d2ac0; name='Apple Development: pandoraduke@sina.com (N6Z4FCUT3M)', hash='86A07ACA5076A6C4B8B0014B7389917D83D28502', serialNumber='5F3D96FAFD8D11613A970095AC6EFEC5', certificateKinds='(
+    "1.2.840.113635.100.6.1.12",
+    "1.2.840.113635.100.6.1.2"
+), issueDate='2025-04-05 15:02:56 +0000''>', entitlements='{
+    "application-identifier" = "G9J4G5987T.com.st.Oscope";
+    "com.apple.developer.team-identifier" = G9J4G5987T;
+    "get-task-allow" = 1;
+}', teamID='G9J4G5987T', identifier='com.st.Oscope', executablePath='<DVTFilePath:0x8d607a760:'/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.xcarchive/Products/Applications/Oscope.app/Oscope'>', hardenedRuntime='0'>'> are: {
+    "application-identifier" = "G9J4G5987T.com.st.Oscope";
+    "com.apple.developer.team-identifier" = G9J4G5987T;
+    "get-task-allow" = 1;
+}
+2026-01-31 09:02:04 +0000 [MT] Writing entitlements for <IDEDistributionItem: 0x8d607abe0; bundleID='com.st.Oscope', path='<DVTFilePath:0x8d60793e0:'/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.xcarchive/Products/Applications/Oscope.app'>', codeSigningInfo='<_DVTCodeSigningInformation_Path: 0x8d607a6a0; isSigned='1', isAdHocSigned='0', signingCertificate='<DVTSigningCertificate: 0x8d67d2ac0; name='Apple Development: pandoraduke@sina.com (N6Z4FCUT3M)', hash='86A07ACA5076A6C4B8B0014B7389917D83D28502', serialNumber='5F3D96FAFD8D11613A970095AC6EFEC5', certificateKinds='(
+    "1.2.840.113635.100.6.1.12",
+    "1.2.840.113635.100.6.1.2"
+), issueDate='2025-04-05 15:02:56 +0000''>', entitlements='{
+    "application-identifier" = "G9J4G5987T.com.st.Oscope";
+    "com.apple.developer.team-identifier" = G9J4G5987T;
+    "get-task-allow" = 1;
+}', teamID='G9J4G5987T', identifier='com.st.Oscope', executablePath='<DVTFilePath:0x8d607a760:'/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.xcarchive/Products/Applications/Oscope.app/Oscope'>', hardenedRuntime='0'>'> to: /var/folders/m2/lvksnvyn69301y898r7xg_240000gp/T/XcodeDistPipeline.~~~208Hcd/entitlements~~~xwN6wR
+2026-01-31 09:02:04 +0000 [MT] invoking codesign: <NSConcreteTask: 0x8d8e1aa30; launchPath='/usr/bin/codesign', arguments='(
+    "-f",
+    "-s",
+    86A07ACA5076A6C4B8B0014B7389917D83D28502,
+    "--entitlements",
+    "/var/folders/m2/lvksnvyn69301y898r7xg_240000gp/T/XcodeDistPipeline.~~~208Hcd/entitlements~~~xwN6wR",
+    "--preserve-metadata=identifier,flags,runtime,launch-constraints,library-constraints",
+    "--generate-entitlement-der",
+    "--strip-disallowed-xattrs",
+    "-vvv",
+    "/var/folders/m2/lvksnvyn69301y898r7xg_240000gp/T/XcodeDistPipeline.~~~208Hcd/Root/Payload/Oscope.app"
+)'>
+2026-01-31 09:02:04 +0000 [MT] codesign output: /var/folders/m2/lvksnvyn69301y898r7xg_240000gp/T/XcodeDistPipeline.~~~208Hcd/Root/Payload/Oscope.app: replacing existing signature
+/var/folders/m2/lvksnvyn69301y898r7xg_240000gp/T/XcodeDistPipeline.~~~208Hcd/Root/Payload/Oscope.app: signed app bundle with Mach-O thin (arm64) [com.st.Oscope]
+2026-01-31 09:02:04 +0000 [MT] Processing step: IDEDistributionZipODRItemStep
+2026-01-31 09:02:04 +0000 [MT] Skipping step: IDEDistributionZipODRItemStep because it said so
+2026-01-31 09:02:04 +0000 [MT] Processing step: IDEDistributionCreateIPAStep
+2026-01-31 09:02:04 +0000 [MT] Running /usr/bin/ditto '-V' '-c' '-k' '--norsrc' '/var/folders/m2/lvksnvyn69301y898r7xg_240000gp/T/XcodeDistPipeline.~~~208Hcd/Root' '/var/folders/m2/lvksnvyn69301y898r7xg_240000gp/T/XcodeDistPipeline.~~~208Hcd/Packages/Oscope.ipa'
+2026-01-31 09:02:04 +0000  >>> Copying /var/folders/m2/lvksnvyn69301y898r7xg_240000gp/T/XcodeDistPipeline.~~~208Hcd/Root 
+2026-01-31 09:02:04 +0000  copying file ./Payload/Oscope.app/_CodeSignature/CodeResources ... 
+2026-01-31 09:02:04 +0000  2111 bytes for ./Payload/Oscope.app/_CodeSignature/CodeResources
+2026-01-31 09:02:04 +0000  copying file ./Payload/Oscope.app/Oscope ... 
+2026-01-31 09:02:04 +0000  510528 bytes for ./Payload/Oscope.app/Oscope
+2026-01-31 09:02:04 +0000  copying file ./Payload/Oscope.app/embedded.mobileprovision ... 
+2026-01-31 09:02:04 +0000  12290 bytes for ./Payload/Oscope.app/embedded.mobileprovision
+2026-01-31 09:02:04 +0000  copying file ./Payload/Oscope.app/Info.plist ... 
+2026-01-31 09:02:04 +0000  1212 bytes for ./Payload/Oscope.app/Info.plist
+copying file ./Payload/Oscope.app/PkgInfo ... 
+2026-01-31 09:02:04 +0000  8 bytes for ./Payload/Oscope.app/PkgInfo
+2026-01-31 09:02:04 +0000 [MT] /usr/bin/ditto exited with 0
+2026-01-31 09:02:04 +0000 [MT] Processing step: IDEDistributionAppStoreInformationStep
+2026-01-31 09:02:04 +0000 [MT] Skipping step: IDEDistributionAppStoreInformationStep because it said so
+2026-01-31 09:02:04 +0000 [MT] Processing step: IDEDistributionGenerateProcessedDistributionItems
+2026-01-31 09:02:04 +0000 [MT] IDEDistributionItem init <DVTFilePath:0x8d626eac0:'/var/folders/m2/lvksnvyn69301y898r7xg_240000gp/T/XcodeDistPipeline.~~~208Hcd/Root/Payload/Oscope.app'>
+2026-01-31 09:02:04 +0000 [MT] Processing step: IDEDistributionCreateManifestStep

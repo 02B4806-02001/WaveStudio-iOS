@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Oscope.ipa</key>
+	<array>
+		<dict>
+			<key>architectures</key>
+			<array>
+				<string>arm64</string>
+			</array>
+			<key>certificate</key>
+			<dict>
+				<key>SHA1</key>
+				<string>86A07ACA5076A6C4B8B0014B7389917D83D28502</string>
+				<key>dateExpires</key>
+				<string>2026/4/5</string>
+				<key>type</key>
+				<string>Apple Development</string>
+			</dict>
+			<key>entitlements</key>
+			<dict>
+				<key>application-identifier</key>
+				<string>G9J4G5987T.com.st.Oscope</string>
+				<key>com.apple.developer.team-identifier</key>
+				<string>G9J4G5987T</string>
+				<key>get-task-allow</key>
+				<true/>
+			</dict>
+			<key>name</key>
+			<string>Oscope.app</string>
+			<key>profile</key>
+			<dict>
+				<key>UUID</key>
+				<string>00e17999-d77c-41d8-8fa4-f5f3633778e5</string>
+				<key>dateExpires</key>
+				<string>2026/2/6</string>
+				<key>name</key>
+				<string>iOS Team Provisioning Profile: com.st.Oscope</string>
+			</dict>
+			<key>team</key>
+			<dict>
+				<key>id</key>
+				<string>G9J4G5987T</string>
+				<key>name</key>
+				<string>Jerethon Lu</string>
+			</dict>
+			<key>versionNumber</key>
+			<string>0.1.0</string>
+		</dict>
+	</array>
+</dict>
+</plist>
