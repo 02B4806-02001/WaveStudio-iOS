@@ -21,8 +21,8 @@ struct AnalogCircuitModeView: View {
     // Constants
     private let C1: Double = 1e-9   // 1nF
     private let C2: Double = 470e-12 // 470pF
-    private let C3: Double = 47e-9  // 47nF
-    private let C4: Double = 3.3e-9 // 3.3nF
+    private let C3: Double = 33e-9  // 33nF
+    private let C4: Double = 4.7e-9 // 4.7nF
     
     private let maxR: Double = 100_000 // 100kΩ
     private let minR: Double = 1000    // 1kΩ (Avoid div by zero)
@@ -92,11 +92,11 @@ struct AnalogCircuitModeView: View {
                         .foregroundStyle(.secondary)
                         
                     HStack(spacing: 10) {
-                        // HP 47nF (Knob 3)
+                        // HP 33nF (Knob 3)
                         VStack {
                             KnobView(value: $knob3Pos, isEnabled: $knob3Enabled)
                                 .frame(height: 70)
-                            Text("47nF")
+                            Text("33nF")
                                 .font(.caption2)
                             if knob3Enabled {
                                 Text(formatHz(calculateHz(knob3Pos, C3)))
@@ -109,11 +109,11 @@ struct AnalogCircuitModeView: View {
                             }
                         }
                         
-                        // HP 3.3nF (Knob 4)
+                        // HP 4.7nF (Knob 4)
                         VStack {
                             KnobView(value: $knob4Pos, isEnabled: $knob4Enabled)
                                 .frame(height: 70)
-                            Text("3.3nF")
+                            Text("4.7nF")
                                 .font(.caption2)
                             if knob4Enabled {
                                 Text(formatHz(calculateHz(knob4Pos, C4)))

@@ -1,0 +1,111 @@
+{
+  "" : {
+    "const-values" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/Oscope-primary.swiftconstvalues",
+    "dependencies" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/Oscope-primary.d",
+    "diagnostics" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/Oscope-primary.dia",
+    "emit-module-dependencies" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/Oscope-primary-emit-module.d",
+    "emit-module-diagnostics" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/Oscope-primary-emit-module.dia",
+    "pch" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/Oscope-primary-Bridging-header.pch",
+    "swift-dependencies" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/Oscope-primary.swiftdeps"
+  },
+  "/Users/leleli/Downloads/Xcode/Oscope/Oscope/AnalogCircuitModeView.swift" : {
+    "index-unit-output-path" : "/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/AnalogCircuitModeView.o",
+    "llvm-bc" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/AnalogCircuitModeView.bc",
+    "object" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/AnalogCircuitModeView.o"
+  },
+  "/Users/leleli/Downloads/Xcode/Oscope/Oscope/AudioEngineManager-Recovery.swift" : {
+    "index-unit-output-path" : "/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/AudioEngineManager-Recovery.o",
+    "llvm-bc" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/AudioEngineManager-Recovery.bc",
+    "object" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/AudioEngineManager-Recovery.o"
+  },
+  "/Users/leleli/Downloads/Xcode/Oscope/Oscope/AudioEngineManager.swift" : {
+    "index-unit-output-path" : "/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/AudioEngineManager.o",
+    "llvm-bc" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/AudioEngineManager.bc",
+    "object" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/AudioEngineManager.o"
+  },
+  "/Users/leleli/Downloads/Xcode/Oscope/Oscope/AudioRoutePicker.swift" : {
+    "index-unit-output-path" : "/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/AudioRoutePicker.o",
+    "llvm-bc" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/AudioRoutePicker.bc",
+    "object" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/AudioRoutePicker.o"
+  },
+  "/Users/leleli/Downloads/Xcode/Oscope/Oscope/ContentView.swift" : {
+    "index-unit-output-path" : "/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/ContentView.o",
+    "llvm-bc" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/ContentView.bc",
+    "object" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/ContentView.o"
+  },
+  "/Users/leleli/Downloads/Xcode/Oscope/Oscope/DSP/Biquad.swift" : {
+    "index-unit-output-path" : "/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/Biquad.o",
+    "llvm-bc" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/Biquad.bc",
+    "object" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/Biquad.o"
+  },
+  "/Users/leleli/Downloads/Xcode/Oscope/Oscope/EQTypes.swift" : {
+    "index-unit-output-path" : "/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/EQTypes.o",
+    "llvm-bc" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/EQTypes.bc",
+    "object" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/EQTypes.o"
+  },
+  "/Users/leleli/Downloads/Xcode/Oscope/Oscope/FrequencyResponseView.swift" : {
+    "index-unit-output-path" : "/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/FrequencyResponseView.o",
+    "llvm-bc" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/FrequencyResponseView.bc",
+    "object" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/FrequencyResponseView.o"
+  },
+  "/Users/leleli/Downloads/Xcode/Oscope/Oscope/Int+NextPowerOfTwo.swift" : {
+    "index-unit-output-path" : "/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/Int+NextPowerOfTwo.o",
+    "llvm-bc" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/Int+NextPowerOfTwo.bc",
+    "object" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/Int+NextPowerOfTwo.o"
+  },
+  "/Users/leleli/Downloads/Xcode/Oscope/Oscope/IntegerRCCascadeFilter.swift" : {
+    "index-unit-output-path" : "/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/IntegerRCCascadeFilter.o",
+    "llvm-bc" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/IntegerRCCascadeFilter.bc",
+    "object" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/IntegerRCCascadeFilter.o"
+  },
+  "/Users/leleli/Downloads/Xcode/Oscope/Oscope/KnobView.swift" : {
+    "index-unit-output-path" : "/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/KnobView.o",
+    "llvm-bc" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/KnobView.bc",
+    "object" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/KnobView.o"
+  },
+  "/Users/leleli/Downloads/Xcode/Oscope/Oscope/MainView.swift" : {
+    "index-unit-output-path" : "/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/MainView.o",
+    "llvm-bc" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/MainView.bc",
+    "object" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/MainView.o"
+  },
+  "/Users/leleli/Downloads/Xcode/Oscope/Oscope/OscopeApp.swift" : {
+    "index-unit-output-path" : "/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/OscopeApp.o",
+    "llvm-bc" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/OscopeApp.bc",
+    "object" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/OscopeApp.o"
+  },
+  "/Users/leleli/Downloads/Xcode/Oscope/Oscope/OscopeMainView-Recovery.swift" : {
+    "index-unit-output-path" : "/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/OscopeMainView-Recovery.o",
+    "llvm-bc" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/OscopeMainView-Recovery.bc",
+    "object" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/OscopeMainView-Recovery.o"
+  },
+  "/Users/leleli/Downloads/Xcode/Oscope/Oscope/OscopeMainView.swift" : {
+    "index-unit-output-path" : "/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/OscopeMainView.o",
+    "llvm-bc" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/OscopeMainView.bc",
+    "object" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/OscopeMainView.o"
+  },
+  "/Users/leleli/Downloads/Xcode/Oscope/Oscope/ParametricEQ.swift" : {
+    "index-unit-output-path" : "/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/ParametricEQ.o",
+    "llvm-bc" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/ParametricEQ.bc",
+    "object" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/ParametricEQ.o"
+  },
+  "/Users/leleli/Downloads/Xcode/Oscope/Oscope/RecordingListView.swift" : {
+    "index-unit-output-path" : "/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/RecordingListView.o",
+    "llvm-bc" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/RecordingListView.bc",
+    "object" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/RecordingListView.o"
+  },
+  "/Users/leleli/Downloads/Xcode/Oscope/Oscope/WaveformView-Recovery.swift" : {
+    "index-unit-output-path" : "/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/WaveformView-Recovery.o",
+    "llvm-bc" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/WaveformView-Recovery.bc",
+    "object" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/WaveformView-Recovery.o"
+  },
+  "/Users/leleli/Downloads/Xcode/Oscope/Oscope/WaveformView.swift" : {
+    "index-unit-output-path" : "/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/WaveformView.o",
+    "llvm-bc" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/WaveformView.bc",
+    "object" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/WaveformView.o"
+  },
+  "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/DerivedSources/GeneratedAssetSymbols.swift" : {
+    "index-unit-output-path" : "/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/GeneratedAssetSymbols.o",
+    "llvm-bc" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/GeneratedAssetSymbols.bc",
+    "object" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/GeneratedAssetSymbols.o"
+  }
+}

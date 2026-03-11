@@ -1,0 +1,5 @@
+---
+triple:          'arm64-apple-darwin'
+binary-path:     '/Users/leleli/Downloads/Xcode/Oscope/build/Release-iphoneos/Oscope.app/Oscope'
+relocations:     []
+...

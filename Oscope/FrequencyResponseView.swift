@@ -54,7 +54,11 @@ struct FrequencyResponseView: View {
                             }
 
                             // Grid
-                            let gridDb: [Double] = [-24, -12, 0, 12, 24]
+                            // Keep 0 dB highlighted, and include ±32 dB ticks when the visible range extends that far.
+                            var gridDb: [Double] = [-30, -15, 0, 15, 30]
+                            if minDb <= -31.5 { gridDb.insert(-32, at: 0) }
+                            if maxDb >= 31.5 { gridDb.append(32) }
+
                             for g in gridDb {
                                 let t = clamp((g - minDb) / (maxDb - minDb), 0, 1)
                                 let y = inset + (1.0 - t) * plotH

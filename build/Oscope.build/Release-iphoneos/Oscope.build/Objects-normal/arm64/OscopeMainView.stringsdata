@@ -1,0 +1,416 @@
+{
+  "source": "/Users/leleli/Downloads/Xcode/Oscope/Oscope/OscopeMainView.swift",
+  "tables": {
+    "Localizable": [
+      {
+        "comment": "",
+        "key": "",
+        "location": {
+          "startingColumn": 26,
+          "startingLine": 349
+        }
+      },
+      {
+        "comment": "",
+        "key": "电磁录音滤波器 v0.1.0",
+        "location": {
+          "startingColumn": 22,
+          "startingLine": 188
+        }
+      },
+      {
+        "comment": "",
+        "key": "选择输出设备",
+        "location": {
+          "startingColumn": 41,
+          "startingLine": 195
+        }
+      },
+      {
+        "comment": "",
+        "key": "滤波前波形 (缩放: ",
+        "location": {
+          "startingColumn": 27,
+          "startingLine": 212
+        }
+      },
+      {
+        "comment": "",
+        "key": ")",
+        "location": {
+          "startingColumn": 27,
+          "startingLine": 214
+        }
+      },
+      {
+        "comment": "",
+        "key": "滤波后波形 (缩放: ",
+        "location": {
+          "startingColumn": 27,
+          "startingLine": 273
+        }
+      },
+      {
+        "comment": "",
+        "key": ")",
+        "location": {
+          "startingColumn": 27,
+          "startingLine": 275
+        }
+      },
+      {
+        "comment": "",
+        "key": "滤波器与增益设置",
+        "location": {
+          "startingColumn": 18,
+          "startingLine": 665
+        }
+      },
+      {
+        "comment": "",
+        "key": "录音",
+        "location": {
+          "startingColumn": 34,
+          "startingLine": 356
+        }
+      },
+      {
+        "comment": "",
+        "key": "关闭",
+        "location": {
+          "startingColumn": 32,
+          "startingLine": 359
+        }
+      },
+      {
+        "comment": "",
+        "key": "录音列表",
+        "location": {
+          "startingColumn": 20,
+          "startingLine": 581
+        }
+      },
+      {
+        "comment": "",
+        "key": "停止",
+        "location": {
+          "startingColumn": 46,
+          "startingLine": 544
+        }
+      },
+      {
+        "comment": "",
+        "key": "开始",
+        "location": {
+          "startingColumn": 57,
+          "startingLine": 544
+        }
+      },
+      {
+        "comment": "",
+        "key": "继续",
+        "location": {
+          "startingColumn": 53,
+          "startingLine": 553
+        }
+      },
+      {
+        "comment": "",
+        "key": "暂停",
+        "location": {
+          "startingColumn": 64,
+          "startingLine": 553
+        }
+      },
+      {
+        "comment": "",
+        "key": "停止",
+        "location": {
+          "startingColumn": 48,
+          "startingLine": 559
+        }
+      },
+      {
+        "comment": "",
+        "key": "录音",
+        "location": {
+          "startingColumn": 59,
+          "startingLine": 559
+        }
+      },
+      {
+        "comment": "",
+        "key": "关闭",
+        "location": {
+          "startingColumn": 49,
+          "startingLine": 565
+        }
+      },
+      {
+        "comment": "",
+        "key": "监听",
+        "location": {
+          "startingColumn": 60,
+          "startingLine": 565
+        }
+      },
+      {
+        "comment": "",
+        "key": "停止测试",
+        "location": {
+          "startingColumn": 51,
+          "startingLine": 571
+        }
+      },
+      {
+        "comment": "",
+        "key": "测试",
+        "location": {
+          "startingColumn": 68,
+          "startingLine": 571
+        }
+      },
+      {
+        "comment": "",
+        "key": "时间窗口",
+        "location": {
+          "startingColumn": 34,
+          "startingLine": 596
+        }
+      },
+      {
+        "comment": "",
+        "key": "滤波前缩放",
+        "location": {
+          "startingColumn": 34,
+          "startingLine": 607
+        }
+      },
+      {
+        "comment": "",
+        "key": "重置",
+        "location": {
+          "startingColumn": 36,
+          "startingLine": 609
+        }
+      },
+      {
+        "comment": "",
+        "key": "滤波后缩放",
+        "location": {
+          "startingColumn": 34,
+          "startingLine": 629
+        }
+      },
+      {
+        "comment": "",
+        "key": "重置",
+        "location": {
+          "startingColumn": 36,
+          "startingLine": 631
+        }
+      },
+      {
+        "comment": "",
+        "key": "波形显示设置",
+        "location": {
+          "startingColumn": 26,
+          "startingLine": 651
+        }
+      },
+      {
+        "comment": "",
+        "key": "控制模式",
+        "location": {
+          "startingColumn": 24,
+          "startingLine": 668
+        }
+      },
+      {
+        "comment": "",
+        "key": "滤波后增益",
+        "location": {
+          "startingColumn": 30,
+          "startingLine": 678
+        }
+      },
+      {
+        "comment": "",
+        "key": "重置",
+        "location": {
+          "startingColumn": 32,
+          "startingLine": 680
+        }
+      },
+      {
+        "comment": "",
+        "key": "是否启用",
+        "location": {
+          "startingColumn": 44,
+          "startingLine": 708
+        }
+      },
+      {
+        "comment": "",
+        "key": "截止",
+        "location": {
+          "startingColumn": 42,
+          "startingLine": 724
+        }
+      },
+      {
+        "comment": "",
+        "key": "低通",
+        "location": {
+          "startingColumn": 38,
+          "startingLine": 758
+        }
+      },
+      {
+        "comment": "",
+        "key": "是否启用",
+        "location": {
+          "startingColumn": 44,
+          "startingLine": 776
+        }
+      },
+      {
+        "comment": "",
+        "key": "截止",
+        "location": {
+          "startingColumn": 42,
+          "startingLine": 792
+        }
+      },
+      {
+        "comment": "",
+        "key": "第 %lld 级截止",
+        "location": {
+          "startingColumn": 54,
+          "startingLine": 830
+        }
+      },
+      {
+        "comment": "",
+        "key": "30",
+        "location": {
+          "startingColumn": 54,
+          "startingLine": 862
+        }
+      },
+      {
+        "comment": "",
+        "key": "1000",
+        "location": {
+          "startingColumn": 54,
+          "startingLine": 864
+        }
+      },
+      {
+        "comment": "",
+        "key": "高通",
+        "location": {
+          "startingColumn": 38,
+          "startingLine": 876
+        }
+      },
+      {
+        "comment": "",
+        "key": "编辑选中段",
+        "location": {
+          "startingColumn": 30,
+          "startingLine": 922
+        }
+      },
+      {
+        "comment": "",
+        "key": "启用 EQ",
+        "location": {
+          "startingColumn": 32,
+          "startingLine": 899
+        }
+      },
+      {
+        "comment": "",
+        "key": "重置",
+        "location": {
+          "startingColumn": 32,
+          "startingLine": 901
+        }
+      },
+      {
+        "comment": "",
+        "key": "选择段",
+        "location": {
+          "startingColumn": 36,
+          "startingLine": 924
+        }
+      },
+      {
+        "comment": "",
+        "key": "第 %lld 段",
+        "location": {
+          "startingColumn": 42,
+          "startingLine": 926
+        }
+      },
+      {
+        "comment": "",
+        "key": "均衡器",
+        "location": {
+          "startingColumn": 22,
+          "startingLine": 937
+        }
+      },
+      {
+        "comment": "",
+        "key": "第 %lld 段",
+        "location": {
+          "startingColumn": 26,
+          "startingLine": 1204
+        }
+      },
+      {
+        "comment": "",
+        "key": "重置增益",
+        "location": {
+          "startingColumn": 28,
+          "startingLine": 1207
+        }
+      },
+      {
+        "comment": "",
+        "key": "重置Q",
+        "location": {
+          "startingColumn": 28,
+          "startingLine": 1214
+        }
+      },
+      {
+        "comment": "",
+        "key": "重置",
+        "location": {
+          "startingColumn": 28,
+          "startingLine": 1221
+        }
+      },
+      {
+        "comment": "",
+        "key": "启用此段",
+        "location": {
+          "startingColumn": 28,
+          "startingLine": 1233
+        }
+      },
+      {
+        "comment": "",
+        "key": "类型",
+        "location": {
+          "startingColumn": 28,
+          "startingLine": 1237
+        }
+      }
+    ]
+  },
+  "version": 1
+}

@@ -1,0 +1,16 @@
+{
+  "source": "/Users/leleli/Downloads/Xcode/Oscope/Oscope/FrequencyResponseView.swift",
+  "tables": {
+    "Localizable": [
+      {
+        "comment": "",
+        "key": "EQ 频响",
+        "location": {
+          "startingColumn": 18,
+          "startingLine": 24
+        }
+      }
+    ]
+  },
+  "version": 1
+}

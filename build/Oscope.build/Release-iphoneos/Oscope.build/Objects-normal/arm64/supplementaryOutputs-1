@@ -1,0 +1,12 @@
+{
+  "/Users/leleli/Downloads/Xcode/Oscope/Oscope/DSP/Biquad.swift" : {
+    "abi-baseline-json" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/Oscope.abi.json",
+    "const-values" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/Oscope-primary.swiftconstvalues",
+    "dependencies" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/Oscope-primary.d",
+    "diagnostics" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/Oscope-primary.dia",
+    "objc-header" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/Oscope-Swift.h",
+    "swiftdoc" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/Oscope.swiftdoc",
+    "swiftmodule" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/Oscope.swiftmodule",
+    "swiftsourceinfo" : "/Users/leleli/Downloads/Xcode/Oscope/build/Oscope.build/Release-iphoneos/Oscope.build/Objects-normal/arm64/Oscope.swiftsourceinfo"
+  }
+}

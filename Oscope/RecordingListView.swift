@@ -4,29 +4,13 @@ import AVFoundation
 struct RecordingListView: View {
     @ObservedObject var audio: AudioEngineManager
 
-    // Local model (AudioEngineManager.swift currently doesn't have RecordingItem/recording APIs)
-    struct RecordingItem: Identifiable, Equatable {
-        let id: UUID
-        let url: URL
-        let createdAt: Date
-        let durationSeconds: Double
-
-        var durationText: String {
-            let total = max(0, Int(durationSeconds.rounded()))
-            return String(format: "%d:%02d", total / 60, total % 60)
-        }
-    }
-
-    @State private var recordings: [RecordingItem] = []
-    @State private var recentlyDeleted: [RecordingItem] = []
-
     @State private var shareURLs: [URL] = []
 
-    @State private var renameTarget: RecordingItem?
+    @State private var renameTarget: AudioEngineManager.RecordingItem?
     @State private var renameText: String = ""
     @State private var showRenamePrompt: Bool = false
 
-    @State private var permanentDeleteTarget: RecordingItem?
+    @State private var permanentDeleteTarget: AudioEngineManager.RecordingItem?
     @State private var showPermanentDeleteConfirm: Bool = false
 
     @State private var showRecentlyDeleted: Bool = false
@@ -35,9 +19,16 @@ struct RecordingListView: View {
     @State private var isSelecting: Bool = false
     @State private var selectedIDs: Set<UUID> = []
 
+    // Recently Deleted bulk permanent delete confirm
+    @State private var bulkPermanentDeleteItems: [AudioEngineManager.RecordingItem] = []
+    @State private var showBulkPermanentDeleteConfirm: Bool = false
+
     // Playback state (Voice Memos-style: the tapped row expands into a player row)
     @State private var expandedPlayerURL: URL?
     @State private var playerExpanded: Bool = false
+
+    // Rename prefix feature
+    @AppStorage("renamePrefixEnabled") private var renamePrefixEnabled: Bool = true
 
     private static let createdFormatter: DateFormatter = {
         let df = DateFormatter()
@@ -48,75 +39,55 @@ struct RecordingListView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            GroupBox("录音") {
-                VStack(alignment: .leading, spacing: 10) {
-                    headerBar
+            headerBar
 
-                    if recordings.isEmpty {
-                        Text("暂无录音")
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    } else {
-                        recordingSection(items: recordings)
-                    }
-                }
-            }
-
-            GroupBox {
-                DisclosureGroup(isExpanded: $showRecentlyDeleted) {
-                    if recentlyDeleted.isEmpty {
-                        Text("暂无")
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.top, 6)
-                    } else {
-                        recentlyDeletedSection(items: recentlyDeleted)
-                            .padding(.top, 6)
-                    }
-                } label: {
-                    HStack {
-                        Text("最近删除")
-                        Spacer()
-                        Text("\(recentlyDeleted.count) 条")
-                            .font(.system(.body, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                    }
-                }
+            if showRecentlyDeleted {
+                recentlyDeletedList
+            } else {
+                mainRecordingList
             }
         }
-        .sheet(isPresented: Binding(get: { !shareURLs.isEmpty }, set: { if !$0 { shareURLs = [] } })) {
+        .padding()
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        // System default animations for common state changes.
+        .animation(.default, value: isSelecting)
+        .animation(.default, value: showRecentlyDeleted)
+        .animation(.default, value: expandedPlayerURL)
+        // Use system/default animations.
+        .sheet(isPresented: .init(
+            get: { !shareURLs.isEmpty },
+            set: { c in if !c { shareURLs = [] } }
+        )) {
             ShareSheet(urls: shareURLs)
         }
-        .alert("重命名", isPresented: $showRenamePrompt) {
-            TextField("新名称（不含扩展名）", text: $renameText)
-            Button("取消", role: .cancel) {
-                renameTarget = nil
-                renameText = ""
-            }
-            Button("确定") {
-                guard let item = renameTarget else { return }
-                do {
-                    try renameRecording(item, to: renameText)
-                } catch {
-                    // ignore
+        .alert("重命名录音", isPresented: $showRenamePrompt) {
+            TextField("新名称", text: $renameText)
+            Button("取消", role: .cancel) { }
+            Button("好") {
+                if let t = renameTarget {
+                    try? self.audio.renameRecording(t, to: renameText)
                 }
-                renameTarget = nil
-                renameText = ""
-                reloadRecordingsFromDisk()
             }
-        } message: {
-            Text("输入新的文件名")
         }
-        .confirmationDialog("彻底删除录音？", isPresented: $showPermanentDeleteConfirm, titleVisibility: .visible) {
-            Button("彻底删除", role: .destructive) {
-                if let item = permanentDeleteTarget {
-                    permanentlyDeleteRecording(item)
+        .confirmationDialog("永久删除", isPresented: $showPermanentDeleteConfirm) {
+            Button("永久删除", role: .destructive) {
+                if let t = permanentDeleteTarget {
+                    self.audio.permanentlyDeleteRecording(t)
                 }
-                permanentDeleteTarget = nil
-                reloadRecordingsFromDisk()
+            }
+            Button("取消", role: .cancel) { }
+        } message: {
+            Text("此操作不可恢复")
+        }
+        .confirmationDialog("永久删除所选录音", isPresented: $showBulkPermanentDeleteConfirm) {
+            Button("永久删除", role: .destructive) {
+                let items = bulkPermanentDeleteItems
+                bulkPermanentDeleteItems = []
+                self.audio.permanentlyDeleteRecordings(items)
+                isSelecting = false
             }
             Button("取消", role: .cancel) {
-                permanentDeleteTarget = nil
+                bulkPermanentDeleteItems = []
             }
         } message: {
             Text("此操作不可恢复")
@@ -125,419 +96,495 @@ struct RecordingListView: View {
             if !selecting { selectedIDs.removeAll() }
         }
         .onAppear {
-            reloadRecordingsFromDisk()
+            audio.reloadRecordingsFromDisk()
         }
     }
 
     private var headerBar: some View {
         HStack(spacing: 10) {
             Button(isSelecting ? "完成" : "选择") {
-                isSelecting.toggle()
+                withAnimation(.default) {
+                    isSelecting.toggle()
+                }
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
-            .disabled(recordings.isEmpty)
+            .disabled(showRecentlyDeleted ? audio.recentlyDeleted.isEmpty : audio.recordings.isEmpty)
+
+            if !isSelecting {
+                HStack(spacing: 6) {
+                    Toggle("", isOn: $renamePrefixEnabled)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .controlSize(.mini)
+                        .help("重命名新录音时自动添加车号/终点前缀")
+                    
+                    Text("启用前缀")
+                        .font(.callout)
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            Spacer()
 
             if isSelecting {
-                Button(allSelected ? "取消" : "全选") {
-                    if allSelected {
-                        selectedIDs.removeAll()
-                    } else {
-                        selectedIDs = Set(recordings.map { $0.id })
+                // Selection mode: show bulk actions (when something is selected).
+                if !selectedIDs.isEmpty {
+                    HStack(spacing: 10) {
+                        if showRecentlyDeleted {
+                            Button {
+                                let toRestore = audio.recentlyDeleted.filter { selectedIDs.contains($0.id) }
+                                audio.restoreRecordings(toRestore)
+                                isSelecting = false
+                            } label: {
+                                Image(systemName: "arrow.uturn.backward")
+                            }
+
+                            Button(role: .destructive) {
+                                let toDelete = audio.recentlyDeleted.filter { selectedIDs.contains($0.id) }
+                                bulkPermanentDeleteItems = toDelete
+                                showBulkPermanentDeleteConfirm = true
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                        } else {
+                            Button(role: .destructive) {
+                                // Move to Recently Deleted
+                                let toDel = audio.recordings.filter { selectedIDs.contains($0.id) }
+                                audio.deleteRecordings(toDel)
+                                isSelecting = false
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+
+                            Button {
+                                let toShare = audio.recordings.filter { selectedIDs.contains($0.id) }.map { $0.url }
+                                shareURLs = toShare
+                            } label: {
+                                Image(systemName: "square.and.arrow.up")
+                            }
+                        }
                     }
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-
-                Spacer()
-
-                Text("已选 \(selectedIDs.count)")
-                    .font(.system(.body, design: .monospaced))
-                    .foregroundStyle(.secondary)
-
-                Button("分享") {
-                    shareURLs = selectedItems.map { $0.url }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(selectedIDs.isEmpty)
-
-                Button("删除") {
-                    deleteRecordings(selectedItems)
-                    selectedIDs.removeAll()
-                    isSelecting = false
-                    reloadRecordingsFromDisk()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(selectedIDs.isEmpty)
             } else {
-                Spacer()
-
-                Button("刷新") {
-                    reloadRecordingsFromDisk()
+                // Normal mode: show navigation between all recordings and Recently Deleted.
+                if !showRecentlyDeleted {
+                    Button {
+                        withAnimation(.default) {
+                            showRecentlyDeleted = true
+                            isSelecting = false
+                            expandedPlayerURL = nil
+                        }
+                    } label: {
+                        Text("最近删除")
+                            .font(.callout)
+                    }
+                    .disabled(audio.recentlyDeleted.isEmpty)
+                } else {
+                    Button("返回所有录音") {
+                        withAnimation(.default) {
+                            showRecentlyDeleted = false
+                            isSelecting = false
+                        }
+                    }
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
             }
         }
+        .padding(.bottom, 4)
     }
 
-    private var allSelected: Bool {
-        !recordings.isEmpty && selectedIDs.count == recordings.count
-    }
-
-    private var selectedItems: [RecordingItem] {
-        recordings.filter { selectedIDs.contains($0.id) }
-    }
-
-    private func subtitle(for item: RecordingItem) -> String {
-        "\(Self.createdFormatter.string(from: item.createdAt))  \(item.durationText)"
-    }
-
-    @ViewBuilder
-    private func recordingSection(items: [RecordingItem]) -> some View {
-        VStack(spacing: 0) {
-            ForEach(items) { item in
-                VStack(spacing: 0) {
-                    if expandedPlayerURL == item.url, playerExpanded {
-                        RecordingRowPlayer(
-                            url: item.url,
-                            onClose: {
-                                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                                    playerExpanded = false
-                                    expandedPlayerURL = nil
+    // MARK: - Main List
+    private var mainRecordingList: some View {
+        ScrollView {
+            if audio.recordings.isEmpty {
+                Text("暂无录音")
+                    .foregroundColor(.secondary)
+                    .padding(.top, 20)
+            } else {
+                LazyVStack(spacing: 0) {
+                    ForEach(audio.recordings) { item in
+                        RecordingRow(
+                            item: item,
+                            isSelecting: isSelecting,
+                            isSelected: selectedIDs.contains(item.id),
+                            isExpanded: (expandedPlayerURL == item.url),
+                            onSelectToggle: {
+                                if selectedIDs.contains(item.id) { selectedIDs.remove(item.id) }
+                                else { selectedIDs.insert(item.id) }
+                            },
+                            onTapBody: {
+                                if isSelecting {
+                                    if selectedIDs.contains(item.id) { selectedIDs.remove(item.id) }
+                                    else { selectedIDs.insert(item.id) }
+                                } else {
+                                    // Short tap: rename
+                                    renameTarget = item
+                                    renameText = defaultRenameText(for: item)
+                                    showRenamePrompt = true
                                 }
+                            },
+                            onLongPress: {
+                                // Long press: play (toggle inline player)
+                                if !isSelecting {
+                                    togglePlayer(for: item)
+                                }
+                            },
+                            onShare: { shareURLs = [item.url] },
+                            onDelete: { audio.deleteRecording(item) },
+                            onRename: {
+                                renameTarget = item
+                                renameText = defaultRenameText(for: item)
+                                showRenamePrompt = true
                             }
                         )
-                        .padding(.vertical, 6)
-                    } else {
-                        HStack(spacing: 10) {
-                            if isSelecting {
-                                Button {
-                                    toggleSelection(for: item)
-                                } label: {
-                                    Image(systemName: selectedIDs.contains(item.id) ? "checkmark.circle.fill" : "circle")
-                                        .font(.system(size: 20))
-                                }
-                                .buttonStyle(.plain)
-                            }
-
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(item.url.deletingPathExtension().lastPathComponent)
-                                    .font(.system(.body, design: .monospaced))
-                                    .lineLimit(1)
-                                Text(subtitle(for: item))
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
-                            }
-
-                            Spacer()
-
-                            // share + delete icons
-                            HStack(spacing: 6) {
-                                Button {
-                                    shareURLs = [item.url]
-                                } label: {
-                                    Image(systemName: "square.and.arrow.up")
-                                        .font(.system(size: 16, weight: .semibold))
-                                        .frame(width: 28, height: 28)
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(isSelecting)
-
-                                Button(role: .destructive) {
-                                    deleteRecording(item)
-                                    reloadRecordingsFromDisk()
-                                } label: {
-                                    Image(systemName: "trash")
-                                        .font(.system(size: 16, weight: .semibold))
-                                        .frame(width: 28, height: 28)
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(isSelecting)
-                            }
-                        }
-                        .padding(.vertical, 6)
-                        .contentShape(Rectangle())
-                        .onLongPressGesture(minimumDuration: 1.0) {
-                            guard !isSelecting else { return }
-                            renameTarget = item
-                            renameText = item.url.deletingPathExtension().lastPathComponent
-                            showRenamePrompt = true
-                        }
-                        .onTapGesture {
-                            if isSelecting {
-                                toggleSelection(for: item)
-                            } else {
-                                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                                    expandedPlayerURL = item.url
-                                    playerExpanded = true
-                                }
-                            }
-                        }
-                    }
-
-                    if item.id != items.last?.id {
                         Divider()
                     }
                 }
             }
         }
+        .frame(maxHeight: .infinity)
     }
 
-    private func toggleSelection(for item: RecordingItem) {
-        if selectedIDs.contains(item.id) {
-            selectedIDs.remove(item.id)
-        } else {
-            selectedIDs.insert(item.id)
+    // MARK: - Recently Deleted List
+    private var recentlyDeletedList: some View {
+        ScrollView {
+            if audio.recentlyDeleted.isEmpty {
+                Text("无最近删除项目")
+                    .foregroundColor(.secondary)
+                    .padding(.top, 20)
+            } else {
+                LazyVStack(spacing: 0) {
+                    ForEach(audio.recentlyDeleted) { item in
+                        if isSelecting {
+                            SelectableDeletedRow(
+                                item: item,
+                                isSelected: selectedIDs.contains(item.id),
+                                onToggle: {
+                                    if selectedIDs.contains(item.id) { selectedIDs.remove(item.id) }
+                                    else { selectedIDs.insert(item.id) }
+                                }
+                            )
+                        } else {
+                            DeletedRow(
+                                item: item,
+                                onRecover: { audio.restoreRecording(item) },
+                                onDeleteForever: {
+                                    permanentDeleteTarget = item
+                                    showPermanentDeleteConfirm = true
+                                }
+                            )
+                        }
+                        Divider()
+                    }
+                }
+            }
         }
+        .frame(maxHeight: .infinity)
     }
 
-    @ViewBuilder
-    private func recentlyDeletedSection(items: [RecordingItem]) -> some View {
-        VStack(spacing: 0) {
-            ForEach(items) { item in
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(item.url.deletingPathExtension().lastPathComponent)
-                            .font(.system(.body, design: .monospaced))
-                            .lineLimit(1)
-                        Text(subtitle(for: item))
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Spacer()
-
-                    // Replace ellipsis menu with restore + permanent delete icon buttons
-                    HStack(spacing: 6) {
-                        Button {
-                            restoreRecording(item)
-                            reloadRecordingsFromDisk()
-                        } label: {
-                            Image(systemName: "arrow.uturn.left")
-                                .font(.system(size: 16, weight: .semibold))
-                                .frame(width: 28, height: 28)
-                        }
-                        .buttonStyle(.plain)
-
-                        Button(role: .destructive) {
-                            permanentDeleteTarget = item
-                            showPermanentDeleteConfirm = true
-                        } label: {
-                            Image(systemName: "trash")
-                                .font(.system(size: 16, weight: .semibold))
-                                .frame(width: 28, height: 28)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.vertical, 6)
-
-                if item.id != items.last?.id {
-                    Divider()
-                }
+    private func togglePlayer(for item: AudioEngineManager.RecordingItem) {
+        withAnimation(.default) {
+            if expandedPlayerURL == item.url {
+                expandedPlayerURL = nil
+                playerExpanded = false
+            } else {
+                expandedPlayerURL = item.url
+                playerExpanded = true
             }
         }
     }
 
-    // MARK: - Disk IO
-
-    private func recordingsDirectory() -> URL {
-        let fm = FileManager.default
-        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first!
-        let dir = docs.appendingPathComponent("Recordings", isDirectory: true)
-        if !fm.fileExists(atPath: dir.path) {
-            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        }
-        return dir
+    // MARK: - Prefix inference
+    private func baseName(for item: AudioEngineManager.RecordingItem) -> String {
+        item.url.deletingPathExtension().lastPathComponent
     }
 
-    private func recentlyDeletedDirectory() -> URL {
-        let fm = FileManager.default
-        let dir = recordingsDirectory().appendingPathComponent("RecentlyDeleted", isDirectory: true)
-        if !fm.fileExists(atPath: dir.path) {
-            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        }
-        return dir
-    }
+    private func defaultRenameText(for item: AudioEngineManager.RecordingItem) -> String {
+        let name = baseName(for: item)
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
 
-    private func reloadRecordingsFromDisk() {
-        let fm = FileManager.default
-        let recDir = recordingsDirectory()
-        let delDir = recentlyDeletedDirectory()
-
-        let recURLs = (try? fm.contentsOfDirectory(at: recDir, includingPropertiesForKeys: [.creationDateKey], options: [.skipsHiddenFiles])) ?? []
-        let delURLs = (try? fm.contentsOfDirectory(at: delDir, includingPropertiesForKeys: [.creationDateKey], options: [.skipsHiddenFiles])) ?? []
-
-        func makeItem(url: URL) -> RecordingItem? {
-            guard url.pathExtension.lowercased() == "m4a" else { return nil }
-            let created = (try? url.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
-            let asset = AVURLAsset(url: url)
-            let seconds = CMTimeGetSeconds(asset.duration)
-            let dur = seconds.isFinite ? seconds : 0
-            return RecordingItem(id: UUID(), url: url, createdAt: created, durationSeconds: dur)
+        // Only apply this feature to new recordings such as “录音 81/录音 2026-...”
+        guard renamePrefixEnabled, isNewRecordingName(trimmed) else {
+            return trimmed
         }
 
-        recordings = recURLs.compactMap(makeItem).sorted { $0.createdAt > $1.createdAt }
-        recentlyDeleted = delURLs.compactMap(makeItem).sorted { $0.createdAt > $1.createdAt }
-
-        // Keep selection valid
-        if !selectedIDs.isEmpty {
-            let valid = Set(recordings.map { $0.id })
-            selectedIDs = selectedIDs.intersection(valid)
+        guard let prefix = inferRenamePrefixFromExistingRecordings(excluding: item) else {
+            return trimmed
         }
+
+        // New recordings: we want to start from the prefix itself (user will type the rest).
+        return prefix
     }
 
-    private func deleteRecording(_ item: RecordingItem) {
-        try? move(item, to: recentlyDeletedDirectory())
+    private func isNewRecordingName(_ name: String) -> Bool {
+        // Treat names like “录音 2026-...” as new recordings.
+        // (We keep this intentionally simple and locale-specific.)
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.hasPrefix("录音")
     }
 
-    private func deleteRecordings(_ items: [RecordingItem]) {
-        guard !items.isEmpty else { return }
-        for item in items { try? move(item, to: recentlyDeletedDirectory()) }
+    private func inferRenamePrefixFromExistingRecordings(excluding item: AudioEngineManager.RecordingItem?) -> String? {
+        // Find the first name like “05063 大屯路东-惠北”, “113 大屯路东-惠北”, or “FS021 大屯路东-惠北”
+        // and infer "{车号} {终点}-".
+        let candidates = audio.recordings
+            .filter { $0.id != item?.id }
+            .map { baseName(for: $0) }
+
+        for name in candidates {
+            if let p = Self.makePrefix(fromExistingName: name) {
+                return p
+            }
+        }
+        return nil
     }
 
-    private func restoreRecording(_ item: RecordingItem) {
-        try? move(item, to: recordingsDirectory())
-    }
-
-    private func permanentlyDeleteRecording(_ item: RecordingItem) {
-        try? FileManager.default.removeItem(at: item.url)
-    }
-
-    private func renameRecording(_ item: RecordingItem, to newName: String) throws {
-        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        let dst = item.url.deletingLastPathComponent().appendingPathComponent(trimmed).appendingPathExtension("m4a")
-        try FileManager.default.moveItem(at: item.url, to: dst)
-    }
-
-    private func move(_ item: RecordingItem, to dir: URL) throws {
-        let fm = FileManager.default
-        let dst = dir.appendingPathComponent(item.url.lastPathComponent)
-        if fm.fileExists(atPath: dst.path) { try fm.removeItem(at: dst) }
-        try fm.moveItem(at: item.url, to: dst)
+    static func makePrefix(fromExistingName name: String) -> String? {
+        // Regex: ^((?:\d{5}|\d{3}|FS\d{3}))\s+(.+?)[-－](.+)$
+        // Supports train numbers like 05063, 113, FS021.
+        // -> prefix = "{trainNo} {destination}-"
+        let pattern = "^((?:\\d{5}|\\d{3}|FS\\d{3}))\\s+(.+?)[-－](.+)$"
+        guard let re = try? NSRegularExpression(pattern: pattern) else { return nil }
+        let ns = name as NSString
+        let range = NSRange(location: 0, length: ns.length)
+        guard let m = re.firstMatch(in: name, range: range) else { return nil }
+        guard m.numberOfRanges == 4 else { return nil }
+        let trainNo = ns.substring(with: m.range(at: 1))
+        let destinationRaw = ns.substring(with: m.range(at: 3))
+        let destination = destinationRaw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trainNo.isEmpty, !destination.isEmpty else { return nil }
+        return "\(trainNo) \(destination)-"
     }
 }
 
-private struct ShareSheet: UIViewControllerRepresentable {
-    let urls: [URL]
+// MARK: - Subviews
 
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: urls, applicationActivities: nil)
+fileprivate struct RecordingRow: View {
+    let item: AudioEngineManager.RecordingItem
+    let isSelecting: Bool
+    let isSelected: Bool
+    let isExpanded: Bool
+
+    let onSelectToggle: () -> Void
+    let onTapBody: () -> Void
+    let onLongPress: () -> Void
+    let onShare: () -> Void
+    let onDelete: () -> Void
+    let onRename: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                if isSelecting {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 20))
+                        .foregroundColor(isSelected ? .blue : .gray)
+                        .onTapGesture {
+                            onSelectToggle()
+                        }
+                }
+
+                // Make the row gestures apply ONLY to this content area, not the trailing buttons.
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.url.lastPathComponent.replacingOccurrences(of: ".m4a", with: ""))
+                            .font(.body)
+                            .foregroundColor(.primary)
+
+                        HStack {
+                            Text(Self.fmtDate(item.createdAt))
+                            Text(item.durationText)
+                        }
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    }
+
+                    Spacer(minLength: 8)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onTapBody)
+                .onLongPressGesture(minimumDuration: 0.45, perform: onLongPress)
+
+                if !isSelecting {
+                    HStack(spacing: 10) {
+                        Button(action: onShare) {
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.system(size: 18, weight: .semibold))
+                                .frame(width: 40, height: 40)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+
+                        Button(role: .destructive, action: onDelete) {
+                            Image(systemName: "trash")
+                                .font(.system(size: 18, weight: .semibold))
+                                .frame(width: 40, height: 40)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    .foregroundColor(.secondary)
+                }
+            }
+            .padding(.vertical, 8)
+            .padding(.horizontal, 4)
+
+            if isExpanded {
+                LocalPlayerView(url: item.url)
+                    .padding(.bottom, 8)
+            }
+        }
     }
 
-    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+    static func fmtDate(_ date: Date) -> String {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "zh_CN")
+        df.dateFormat = "yyyy/M/d HH:mm"
+        return df.string(from: date)
+    }
 }
 
-private struct RecordingRowPlayer: View {
+fileprivate struct DeletedRow: View {
+    let item: AudioEngineManager.RecordingItem
+    let onRecover: () -> Void
+    let onDeleteForever: () -> Void
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.url.lastPathComponent)
+                    .font(.body)
+                    .strikethrough()
+
+                HStack {
+                    Text(RecordingRow.fmtDate(item.createdAt))
+                    Text(item.durationText)
+                }
+                .font(.caption)
+                .foregroundColor(.secondary)
+            }
+            Spacer()
+            // Button("Recover") { onRecover() }
+            Button("恢复") { onRecover() }
+                .font(.caption)
+                .buttonStyle(.bordered)
+
+            Button {
+                onDeleteForever()
+            } label: {
+                Image(systemName: "trash")
+                    .foregroundColor(.red)
+            }
+        }
+        .padding(.vertical, 8)
+        .padding(.horizontal, 4)
+    }
+}
+
+fileprivate struct SelectableDeletedRow: View {
+    let item: AudioEngineManager.RecordingItem
+    let isSelected: Bool
+
+    let onToggle: () -> Void
+
+    var body: some View {
+        HStack {
+            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 20))
+                .foregroundColor(isSelected ? .blue : .gray)
+                .onTapGesture(perform: onToggle)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.url.lastPathComponent)
+                    .font(.body)
+                    .strikethrough()
+
+                HStack {
+                    Text(RecordingRow.fmtDate(item.createdAt))
+                    Text(item.durationText)
+                }
+                .font(.caption)
+                .foregroundColor(.secondary)
+            }
+
+            Spacer()
+        }
+        .padding(.vertical, 8)
+        .padding(.horizontal, 4)
+    }
+}
+
+// MARK: - Mini Player
+
+fileprivate struct LocalPlayerView: View {
     let url: URL
-    let onClose: () -> Void
-
     @State private var player: AVAudioPlayer?
     @State private var isPlaying: Bool = false
-    @State private var duration: Double = 0
-    @State private var currentTime: Double = 0
+    @State private var currentTime: TimeInterval = 0
+    @State private var duration: TimeInterval = 0
     @State private var timer: Timer?
     @State private var isScrubbing: Bool = false
 
     var body: some View {
-        let title = url.deletingPathExtension().lastPathComponent
-
-        VStack(alignment: .leading, spacing: 8) {
-            // Title + close
-            HStack(spacing: 10) {
-                Text(title)
-                    .font(.system(.body, design: .monospaced))
-                    .lineLimit(1)
-
-                Spacer()
-
-                Button {
-                    stopAndClose()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 14, weight: .semibold))
-                        .frame(width: 28, height: 28)
-                }
-                .buttonStyle(.plain)
-            }
-
-            // Play + scrubber in one row
-            HStack(spacing: 10) {
+        VStack(spacing: 8) {
+            // Slider line + Play button in one row
+            HStack(spacing: 12) {
                 Button {
                     togglePlay()
                 } label: {
-                    Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 14, weight: .semibold))
-                        .frame(width: 28, height: 28)
-                        .background {
-                            Circle()
-                                .fill(Color(uiColor: .tertiarySystemFill))
-                        }
-                        .contentShape(Circle())
+                    Image(systemName: isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                        .resizable()
+                        .frame(width: 32, height: 32)
+                        .foregroundColor(.blue)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(isPlaying ? "暂停" : "播放")
 
-                Slider(
-                    value: Binding(
-                        get: { currentTime },
-                        set: { newValue in
-                            currentTime = newValue
-                            player?.currentTime = newValue
-                        }
-                    ),
-                    in: 0...max(duration, 0.01),
-                    onEditingChanged: { editing in
+                VStack(spacing: 2) {
+                    Slider(value: Binding(get: { currentTime }, set: { val in
+                        currentTime = val
+                        isScrubbing = true
+                        player?.currentTime = val
+                    }), in: 0...max(duration, 0.1), onEditingChanged: { editing in
                         isScrubbing = editing
-                    }
-                )
-            }
+                        if !editing {
+                            player?.currentTime = currentTime
+                            if isPlaying { player?.play() }
+                        } else {
+                            player?.pause()
+                        }
+                    })
 
-            // Time row
-            HStack {
-                Text(formatTime(currentTime))
-                    .font(.system(.footnote, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(formatTime(duration))
-                    .font(.system(.footnote, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    HStack {
+                        Text(formatTime(currentTime))
+                        Spacer()
+                        Text(formatTime(duration))
+                    }
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+                }
             }
         }
-        .padding(.vertical, 10)
-        .padding(.horizontal, 12)
-        .background {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color(uiColor: .secondarySystemBackground))
-        }
+        .padding(8)
+        .background(Color.secondary.opacity(0.1))
+        .cornerRadius(8)
         .onAppear {
-            preparePlayer()
-            startTimer()
+            setupPlayer()
         }
         .onDisappear {
-            stopTimer()
-            player?.stop()
-            player = nil
+            stopAndClose()
         }
     }
 
-    private func preparePlayer() {
+    private func setupPlayer() {
         do {
-            let p = try AVAudioPlayer(contentsOf: url)
-            p.prepareToPlay()
-            player = p
-            duration = p.duration
-            currentTime = p.currentTime
-            isPlaying = p.isPlaying
+            // Keep the app's existing audio session settings (recording/monitoring uses .playAndRecord).
+            // We only try to activate the session, without changing category/mode.
+            try? AVAudioSession.sharedInstance().setActive(true)
+
+            player = try AVAudioPlayer(contentsOf: url)
+            player?.prepareToPlay()
+            duration = player?.duration ?? 0
+            startTimer()
         } catch {
-            player = nil
-            duration = 0
-            currentTime = 0
-            isPlaying = false
+            print("Layout player error: \(error)")
         }
     }
 
@@ -547,6 +594,7 @@ private struct RecordingRowPlayer: View {
             p.pause()
             isPlaying = false
         } else {
+            try? AVAudioSession.sharedInstance().setActive(true)
             p.play()
             isPlaying = true
         }
@@ -555,17 +603,20 @@ private struct RecordingRowPlayer: View {
     private func stopAndClose() {
         player?.stop()
         isPlaying = false
-        onClose()
+        stopTimer()
     }
 
     private func startTimer() {
         stopTimer()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
             guard let p = player else { return }
             if !isScrubbing {
                 currentTime = p.currentTime
+                isPlaying = p.isPlaying
             }
-            isPlaying = p.isPlaying
+            if !p.isPlaying && abs(p.currentTime - p.duration) < 0.1 && p.duration > 0 {
+                isPlaying = false
+            }
         }
     }
 
@@ -578,4 +629,14 @@ private struct RecordingRowPlayer: View {
         let total = max(0, Int(t.rounded()))
         return String(format: "%d:%02d", total / 60, total % 60)
     }
+}
+
+private struct ShareSheet: UIViewControllerRepresentable {
+    let urls: [URL]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: urls, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }

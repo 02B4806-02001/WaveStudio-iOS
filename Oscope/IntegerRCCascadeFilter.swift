@@ -37,7 +37,7 @@ struct IntegerRCCascadeFilter {
     }
 
     mutating func rebuild(resetState: Bool) {
-        let sr = max(sampleRate, 8_000)
+        _ = max(sampleRate, 8_000) // let sr = ...
         let n = max(order, 0)
 
         // Ensure stages array is correct size

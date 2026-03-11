@@ -11,6 +11,8 @@ final class AudioEngineManager: ObservableObject {
     @Published private(set) var audioRouteDebugText: String = ""
     @Published private(set) var tapDebugText: String = ""
 
+    // MARK: - Recording state
+
     private func updateDebugTexts(note: String? = nil) {
         let session = AVAudioSession.sharedInstance()
         let route = session.currentRoute
@@ -33,8 +35,124 @@ final class AudioEngineManager: ObservableObject {
 
     // MARK: - EQ parameters (wired into DSP)
 
-    @Published var eqEnabled: Bool = false { didSet { rebuildEQAsync(resetState: true) } }
-    @Published var eqBands: [EQBand] = AudioEngineManager.defaultEQBands() { didSet { rebuildEQAsync(resetState: false) } }
+    @Published var eqEnabled: Bool = false { didSet { scheduleEQUpdate(resetState: true) } }
+    @Published var eqBands: [EQBand] = AudioEngineManager.defaultEQBands() { didSet { scheduleEQUpdate(resetState: false) } }
+
+    // MARK: - EQ pending + smoothing
+
+    private var pendingEQBands: [EQBand] = []
+    private var pendingEQDirty: Bool = false
+    private var pendingEQResetState: Bool = false
+    private var eqParamLock = os_unfair_lock()
+
+    /// Smooth EQ parameter changes over a short ramp to avoid zipper noise.
+    private let eqRampSeconds: Double = 0.02
+
+    private struct EQRampState {
+        var isActive: Bool = false
+        var remainingFrames: Int = 0
+        var totalFrames: Int = 0
+        var start: [EQBand] = []
+        var target: [EQBand] = []
+
+        mutating func reset() {
+            isActive = false
+            remainingFrames = 0
+            totalFrames = 0
+            start = []
+            target = []
+        }
+    }
+
+    private var eqRamp = EQRampState()
+
+    private func scheduleEQUpdate(resetState: Bool) {
+        // Coalesce frequent UI updates into a single pending state for the audio thread.
+        os_unfair_lock_lock(&eqParamLock)
+        pendingEQBands = eqBands
+        pendingEQDirty = true
+        // If any caller requests resetState, honor it once.
+        pendingEQResetState = pendingEQResetState || resetState
+        os_unfair_lock_unlock(&eqParamLock)
+
+        // Still update the response curve async for UI.
+        rebuildEQResponseAsync()
+    }
+
+    private func rebuildEQResponseAsync() {
+        ringQueue.async { [weak self] in
+            guard let self else { return }
+            let sr = max(self.sampleRate, 8_000)
+            let freqs = Self.defaultEQResponseFrequencies()
+            let mags: [Double]
+            if self.eqEnabled {
+                let tmp = ParametricEQ(sampleRate: sr, bands: self.eqBands)
+                mags = tmp.magnitudeResponse(frequenciesHz: freqs)
+            } else {
+                mags = Array(repeating: 1.0, count: freqs.count)
+            }
+            DispatchQueue.main.async {
+                self.eqResponseFrequenciesHz = freqs
+                self.eqResponseMagnitudes = mags
+            }
+        }
+    }
+
+    // MARK: - EQ-linked Low-pass (auto smoothing)
+    /// When enabled, moving EQ sliders will also apply a gentle low-pass.
+    /// This is merged with the manual low-pass by taking the minimum cutoff.
+    @Published var eqLinkedLowPassEnabled: Bool = true { didSet { updateFilterParams() } }
+
+    /// Strength 0...1. 0 = no effect, 1 = strongest (lowest cutoff).
+    @Published var eqLinkedLowPassAmount: Double = 0.35 { didSet { updateFilterParams() } }
+
+    /// Minimum cutoff the EQ-linked LPF will ever request.
+    @Published var eqLinkedLowPassMinCutoffHz: Double = 12_000 { didSet { updateFilterParams() } }
+
+    /// Internal state: last computed cutoff requested by EQ activity.
+    private var eqLinkedLowPassCutoffHz: Double = 25_000
+
+    /// Call when any EQ slider changes. This updates the EQ-linked LPF target.
+    func notifyEQDidChange() {
+        // Compute a "how much EQ is being used" metric, then map to a cutoff.
+        // We keep it simple and stable: average |gain| and Q value weight.
+        let activity = Self.eqActivityMetric(bands: eqBands)
+        let cutoff = Self.eqLinkedLowPassCutoff(activity: activity,
+                                               amount: eqLinkedLowPassAmount,
+                                               minCutoffHz: eqLinkedLowPassMinCutoffHz)
+        eqLinkedLowPassCutoffHz = cutoff
+        updateFilterParams()
+    }
+
+    private static func eqActivityMetric(bands: [EQBand]) -> Double {
+        guard !bands.isEmpty else { return 0 }
+        // Gains are in dB, typically -24...24; Q about 0.1...10.
+        // Normalize into 0...1 with soft saturation.
+        var sum: Double = 0
+        var count: Double = 0
+        for b in bands where b.enabled {
+            let g = min(24.0, abs(b.gainDb)) / 24.0 // 0...1
+            let q = min(6.0, max(0.1, b.q))
+            let qNorm = (q - 0.1) / (6.0 - 0.1) // ~0...1
+            // Weight gain more than Q; Q only nudges a bit.
+            let a = min(1.0, g * 0.85 + qNorm * 0.15)
+            sum += a
+            count += 1
+        }
+        if count <= 0 { return 0 }
+        // Average, then mild "ease in" curve.
+        let avg = sum / count
+        return sqrt(min(max(avg, 0.0), 1.0))
+    }
+
+    private static func eqLinkedLowPassCutoff(activity: Double, amount: Double, minCutoffHz: Double) -> Double {
+        let a = min(max(activity, 0.0), 1.0)
+        let amt = min(max(amount, 0.0), 1.0)
+        let minHz = min(max(minCutoffHz, 2_000), 25_000)
+        let maxHz = 25_000.0
+        let t = 1.0 - (a * amt) // 1 -> maxHz, 0 -> minHz
+        return minHz + (maxHz - minHz) * t
+    }
 
     @Published private(set) var eqResponseFrequenciesHz: [Double] = []
     @Published private(set) var eqResponseMagnitudes: [Double] = []
@@ -45,6 +163,9 @@ final class AudioEngineManager: ObservableObject {
     @Published var isWaveformPaused: Bool = false
     @Published var isMonitoring: Bool = false
     @Published var isRecording: Bool = false
+    @Published private(set) var isRecordingPaused: Bool = false
+    @Published private(set) var recordingDurationSeconds: TimeInterval = 0
+    @Published private(set) var recordingMeterWaveform: [Float] = []
 
     @Published private(set) var rawWaveform: [Float] = []
     @Published private(set) var filteredWaveform: [Float] = []
@@ -57,6 +178,9 @@ final class AudioEngineManager: ObservableObject {
     @Published var filteredGainDb: Double = 0.0
     @Published var filteredGainSliderValue: Double = 0.0 {
         didSet { filteredGainDb = Self.filteredGainDbFromSlider(filteredGainSliderValue) }
+    }
+    var filteredGainMultiplier: Double {
+        Self.filteredGainMultiplierFromSlider(filteredGainSliderValue)
     }
 
     // MARK: - Filter parameters (wired into DSP)
@@ -92,7 +216,7 @@ final class AudioEngineManager: ObservableObject {
 
         var hpEnabled: Bool = false
         var hpOrder: Int = 1
-        var hpCutoffs: [Double] = [] 
+        var hpCutoffs: [Double] = []
     }
 
     private var pendingParams = FilterParams()
@@ -104,17 +228,21 @@ final class AudioEngineManager: ObservableObject {
 
     private func updateFilterParams() {
         os_unfair_lock_lock(&paramLock)
-        
+
         // Construct full list of HP cutoffs
         var hpCs = [highPassCutoffHz]
         hpCs.append(contentsOf: highPassExtraCutoffs)
-        
+
         // Construct full list of LP cutoffs
-        var lpCs = [lowPassCutoffHz]
+        // Merge manual LPF with EQ-linked LPF by taking the minimum cutoff.
+        let eqLinkedCutoff = (eqLinkedLowPassEnabled ? eqLinkedLowPassCutoffHz : 25_000.0)
+        let effectiveLpMain = min(lowPassCutoffHz, eqLinkedCutoff)
+
+        var lpCs = [effectiveLpMain]
         lpCs.append(contentsOf: lowPassExtraCutoffs)
-        
+
         pendingParams = FilterParams(
-            lpEnabled: lowPassEnabled,
+            lpEnabled: lowPassEnabled || (eqLinkedLowPassEnabled && eqLinkedCutoff < 25_000.0),
             lpOrder: lowPassOrder,
             lpCutoffs: lpCs,
             hpEnabled: highPassEnabled,
@@ -153,6 +281,8 @@ final class AudioEngineManager: ObservableObject {
     @Published var monitorLatencyMs: Double = 40.0
 
     private let ringQueue = DispatchQueue(label: "com.st.Oscope.ringQueue", qos: .userInitiated)
+    private let filteredSampleConsumersQueue = DispatchQueue(label: "com.st.Oscope.filteredSampleConsumers", qos: .userInitiated)
+    private var filteredSampleConsumers: [UUID: ([Float], Double) -> Void] = [:]
 
     // MARK: - Filter DSP state (protected by dspLock)
 
@@ -185,8 +315,104 @@ final class AudioEngineManager: ObservableObject {
 
     private let recordQueue = DispatchQueue(label: "com.st.Oscope.recording", qos: .utility)
     private static let recordQueueKey = DispatchSpecificKey<Void>()
+
     private var recordingFile: AVAudioFile?
     private var recordingFormat: AVAudioFormat?
+    private var recordingStartedAt: Date?
+    private var recordingAccumulatedSeconds: TimeInterval = 0
+
+    // Legacy migration
+    private var didRunLegacyRecordingMigration: Bool = false
+
+    /// Attempts to migrate recordings created by older versions of the app.
+    ///
+    /// Safe, best-effort:
+    /// - only moves/copies recognized audio extensions
+    /// - never overwrites an existing file (adds suffix)
+    /// - skips current `Recordings/` and `Recordings/RecentlyDeleted/`
+    private func migrateLegacyRecordingsIfNeeded() {
+        guard !didRunLegacyRecordingMigration else { return }
+        didRunLegacyRecordingMigration = true
+
+        let fm = FileManager.default
+        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first
+        let lib = fm.urls(for: .libraryDirectory, in: .userDomainMask).first
+        let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first
+        let tmp = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+
+        guard let docs else { return }
+
+        let dstDir = Self.recordingsDirectory()
+        let recentlyDeletedDir = Self.recentlyDeletedDirectory()
+
+        let legacyExts: Set<String> = ["m4a", "wav", "caf", "aif", "aiff", "mp3"]
+
+        var scanRoots: [URL] = [docs]
+        if let lib { scanRoots.append(lib) }
+        if let caches { scanRoots.append(caches) }
+        scanRoots.append(tmp)
+
+        func isUnder(_ url: URL, dir: URL) -> Bool {
+            let p = url.standardizedFileURL.path
+            let d = dir.standardizedFileURL.path
+            return p == d || p.hasPrefix(d + "/")
+        }
+
+        func shouldSkipDirectory(_ dir: URL) -> Bool {
+            isUnder(dir, dir: dstDir) || isUnder(dir, dir: recentlyDeletedDir)
+        }
+
+        func uniqueDestinationURL(for src: URL) -> URL {
+            let base = src.deletingPathExtension().lastPathComponent
+            let ext = src.pathExtension
+            var candidate = dstDir.appendingPathComponent(base).appendingPathExtension(ext)
+            if !fm.fileExists(atPath: candidate.path) { return candidate }
+            var i = 2
+            while true {
+                candidate = dstDir.appendingPathComponent("\(base) \(i)").appendingPathExtension(ext)
+                if !fm.fileExists(atPath: candidate.path) { return candidate }
+                i += 1
+            }
+        }
+
+        let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey]
+
+        for root in scanRoots {
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: root.path, isDirectory: &isDir), isDir.boolValue else { continue }
+
+            let enumerator = fm.enumerator(at: root, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles], errorHandler: { _, _ in true })
+            while let any = enumerator?.nextObject() as? URL {
+                if any.hasDirectoryPath {
+                    if shouldSkipDirectory(any) {
+                        enumerator?.skipDescendants()
+                    }
+                    continue
+                }
+
+                let ext = any.pathExtension.lowercased()
+                guard legacyExts.contains(ext) else { continue }
+
+                if shouldSkipDirectory(any.deletingLastPathComponent()) { continue }
+                if isUnder(any, dir: dstDir) || isUnder(any, dir: recentlyDeletedDir) { continue }
+
+                let dst = uniqueDestinationURL(for: any)
+                do {
+                    try fm.moveItem(at: any, to: dst)
+                } catch {
+                    // Fallback: copy + remove
+                    do {
+                        try fm.copyItem(at: any, to: dst)
+                        try? fm.removeItem(at: any)
+                    } catch {
+                        // ignore
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Initialization / Deinit
 
     init() {
         recordQueue.setSpecific(key: Self.recordQueueKey, value: ())
@@ -210,19 +436,7 @@ final class AudioEngineManager: ObservableObject {
         guard engine == nil else { return }
 
         // Request permission if needed and configure session
-        let session = AVAudioSession.sharedInstance()
-        switch session.recordPermission {
-        case .granted:
-            break
-        case .undetermined:
-            session.requestRecordPermission { [weak self] ok in
-                guard let self else { return }
-                if ok { self.engineQueue.async { self._startLocked() } }
-            }
-            return
-        case .denied:
-            return
-        @unknown default:
+        if !ensureRecordPermissionForStart() {
             return
         }
 
@@ -246,7 +460,10 @@ final class AudioEngineManager: ObservableObject {
 
         // Use our own mono float processing format throughout the DSP/monitoring path.
         // This avoids format mismatches (especially on Bluetooth routes) that can sound like glitches.
-        let processingFormat = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
+        guard let processingFormat = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1) else {
+            print("CRTICAL ERROR: Failed to create processing format. SampleRate: \(sampleRate)")
+            return
+        }
 
         // Use a smaller buffer to reduce latency.
         // 256 frames @ 48kHz is ~5ms.
@@ -256,7 +473,7 @@ final class AudioEngineManager: ObservableObject {
 
         // Rebuild filter/EQ now that sampleRate is known
         updateFilterParams()
-        rebuildEQAsync(resetState: true)
+        scheduleEQUpdate(resetState: true)
 
         if rawRing.isEmpty {
             rawRing = [Float](repeating: 0, count: ringCapacity)
@@ -389,6 +606,10 @@ final class AudioEngineManager: ObservableObject {
         let n = Int(buffer.frameLength)
         if n <= 0 { return }
 
+        // Advance coarse DSP time (used for rate limiting)
+        let srSnapshot = max(self.sampleRate, 8_000)
+        dspTimeSeconds += Double(n) / srSnapshot
+
         var samples = [Float](repeating: 0, count: n)
         samples.withUnsafeMutableBufferPointer { dst in dst.baseAddress!.update(from: ch0, count: n) }
 
@@ -398,17 +619,26 @@ final class AudioEngineManager: ObservableObject {
         let contextGainDb = self.filteredGainDb // snapshot value
         let gain = Float(pow(10.0, contextGainDb / 20.0))
 
-        // Check for parameter updates
+        // Check for parameter updates (rate-limited to reduce zipper noise)
         if os_unfair_lock_trylock(&self.paramLock) {
             if self.pendingParamsDirty {
+                let now = dspTimeSeconds
+                let minInterval = 1.0 / max(dspParamUpdateMaxRateHz, 1.0)
+                let canApply = (lastParamApplyTimeSeconds < 0) || ((now - lastParamApplyTimeSeconds) >= minInterval)
+
                 let p = self.pendingParams
+                // Always clear dirty flag so we coalesce slider spam into latest state.
                 self.pendingParamsDirty = false
                 os_unfair_lock_unlock(&self.paramLock)
-                
-                // Update DSP objects safely
-                os_unfair_lock_lock(&self.dspLock)
-                self.applyFilterParams(p)
-                os_unfair_lock_unlock(&self.dspLock)
+
+                if canApply {
+                    lastParamApplyTimeSeconds = now
+                    os_unfair_lock_lock(&self.dspLock)
+                    self.applyFilterParamsSmoothed(p, frameCount: n)
+                    os_unfair_lock_unlock(&self.dspLock)
+                } else {
+                    // Too soon; keep the latest params around (pendingParams already updated)
+                }
             } else {
                 os_unfair_lock_unlock(&self.paramLock)
             }
@@ -438,11 +668,74 @@ final class AudioEngineManager: ObservableObject {
             self.lowPassFilter = lp
         }
 
-        if self.eqEnabled, var eq = self.eq {
-            eq.process(&out)
-            self.eq = eq
+        // EQ with per-parameter ramping
+        if self.eqEnabled {
+            // Check for pending EQ parameter updates
+            if os_unfair_lock_trylock(&self.eqParamLock) {
+                if self.pendingEQDirty {
+                    let sr = max(self.sampleRate, 8_000)
+                    let nowBands = self.eq?.bands ?? []
+                    let newBands = self.pendingEQBands
+                    let resetState = self.pendingEQResetState
+                    self.pendingEQDirty = false
+                    self.pendingEQResetState = false
+                    os_unfair_lock_unlock(&self.eqParamLock)
+
+                    if resetState || nowBands.count != newBands.count {
+                        // Immediate reset if count changes or reset requested
+                        self.eq = ParametricEQ(sampleRate: sr, bands: newBands)
+                        self.eqRamp.reset()
+                    } else if nowBands != newBands {
+                        // Start ramp
+                        let rampFrames = max(1, Int((self.eqRampSeconds * sr).rounded()))
+                        self.eqRamp.isActive = true
+                        self.eqRamp.totalFrames = rampFrames
+                        self.eqRamp.remainingFrames = rampFrames
+                        self.eqRamp.start = nowBands
+                        self.eqRamp.target = newBands
+                    }
+                } else {
+                    os_unfair_lock_unlock(&self.eqParamLock)
+                }
+            }
+
+            // Step ramp if active
+            if self.eqRamp.isActive, var eq = self.eq {
+                let total = max(self.eqRamp.totalFrames, 1)
+                let advance = min(out.count, self.eqRamp.remainingFrames)
+                let remainingAfter = self.eqRamp.remainingFrames - advance
+                let t = Double(total - remainingAfter) / Double(total)
+                let n = min(self.eqRamp.start.count, self.eqRamp.target.count)
+                var interpBands: [EQBand] = []
+                for i in 0..<n {
+                    let a = self.eqRamp.start[i]
+                    let b = self.eqRamp.target[i]
+                    let interp = EQBand(
+                        enabled: b.enabled,
+                        type: b.type,
+                        frequencyHz: a.frequencyHz + (b.frequencyHz - a.frequencyHz) * t,
+                        q: a.q + (b.q - a.q) * t,
+                        gainDb: a.gainDb + (b.gainDb - a.gainDb) * t
+                    )
+                    interpBands.append(interp)
+                }
+                eq.bands = interpBands
+                eq.rebuild(resetState: false)
+                eq.process(&out)
+                self.eq = eq
+
+                self.eqRamp.remainingFrames = remainingAfter
+                if self.eqRamp.remainingFrames <= 0 {
+                    // Finish: promote the new bands
+                    self.eq = ParametricEQ(sampleRate: eq.sampleRate, bands: self.eqRamp.target)
+                    self.eqRamp.reset()
+                }
+            } else if var eq = self.eq {
+                eq.process(&out)
+                self.eq = eq
+            }
         }
-        
+
         // 3. Filtered capture
         self.pushSamples(&self.filteredRing, &self.filteredWriteIndex, samples: out)
         
@@ -450,6 +743,7 @@ final class AudioEngineManager: ObservableObject {
 
         // Recording should write the filtered (post-gain, post-filter if enabled) signal
         if self.isRecording { self.writeFilteredSamplesAsync(out) }
+        self.emitFilteredSamples(out)
     }
 
     private func pushSamples(_ ring: inout [Float], _ writeIndex: inout Int, samples: [Float]) {
@@ -482,24 +776,81 @@ final class AudioEngineManager: ObservableObject {
     private func publishWaveforms() {
         if isWaveformPaused { return }
         let needed = samplesForCurrentWindow
+        let recordingMeterNeeded = samplesForRecordingMeterWindow
         let columns = 480
+        let meterColumns = 52
 
-        let (rawSamples, filSamples): ([Float], [Float]) = {
+        let (rawSamples, filSamples, recordingMeterSamples): ([Float], [Float], [Float]) = {
             os_unfair_lock_lock(&ringLock)
             defer { os_unfair_lock_unlock(&ringLock) }
             return (
                 snapshotLatest(from: rawRing, writeIndex: rawWriteIndex, needed: needed),
-                snapshotLatest(from: filteredRing, writeIndex: filteredWriteIndex, needed: needed)
+                snapshotLatest(from: filteredRing, writeIndex: filteredWriteIndex, needed: needed),
+                snapshotLatest(from: filteredRing, writeIndex: filteredWriteIndex, needed: recordingMeterNeeded)
             )
         }()
 
         let rawEnv = makeAverageEnvelope(samples: rawSamples, columns: columns)
         let filEnv = makeAverageEnvelope(samples: filSamples, columns: columns)
+        let recordingMeter: [Float] = {
+            guard isRecording else { return [] }
+            guard !isRecordingPaused else { return recordingMeterWaveform }
+            return makeAbsolutePeakEnvelope(samples: recordingMeterSamples, columns: meterColumns)
+        }()
+        let recordingDuration: TimeInterval = {
+            guard isRecording else { return 0 }
+            if isRecordingPaused {
+                return max(0, recordingAccumulatedSeconds)
+            }
+            return max(0, recordingAccumulatedSeconds + Date().timeIntervalSince(recordingStartedAt ?? Date()))
+        }()
 
         DispatchQueue.main.async {
             self.rawWaveform = rawEnv
             self.filteredWaveform = filEnv
+            self.recordingMeterWaveform = recordingMeter
+            self.recordingDurationSeconds = recordingDuration
         }
+    }
+
+    var recordingDurationText: String {
+        formatRecordingDuration(recordingDurationSeconds)
+    }
+
+    var recordingDurationCentisecondText: String {
+        formatRecordingDuration(recordingDurationSeconds, showCentiseconds: true)
+    }
+
+    private func formatRecordingDuration(_ duration: TimeInterval, showCentiseconds: Bool = false) -> String {
+        let safe = max(0, duration)
+        let minutes = Int(safe) / 60
+        let seconds = Int(safe) % 60
+        if showCentiseconds {
+            let centiseconds = Int((safe * 100).rounded()) % 100
+            return String(format: "%d:%02d.%02d", minutes, seconds, centiseconds)
+        }
+        return String(format: "%d:%02d", minutes, seconds)
+    }
+
+    private func makeAbsolutePeakEnvelope(samples: [Float], columns: Int) -> [Float] {
+        guard columns > 0, !samples.isEmpty else { return [] }
+        let n = samples.count
+        let cols = min(columns, max(1, n))
+        var env = [Float](repeating: 0, count: cols)
+        for i in 0..<cols {
+            let s = (i * n) / cols
+            let e = max(((i + 1) * n) / cols, s + 1)
+            var peak: Float = 0
+            for j in s..<min(e, n) {
+                peak = max(peak, abs(samples[j]))
+            }
+            env[i] = peak
+        }
+        return env
+    }
+
+    private var samplesForRecordingMeterWindow: Int {
+        max(Int(2.0 * sampleRate), 64)
     }
 
     private var samplesForCurrentWindow: Int {
@@ -543,9 +894,13 @@ final class AudioEngineManager: ObservableObject {
             let e = max(((i + 1) * n) / cols, s + 1)
             var sum: Float = 0
             var cnt = 0
-            for j in s..<min(e, n) { sum += samples[j]; cnt += 1 }
+            for j in s..<min(e, n) {
+                sum += samples[j]
+                cnt += 1
+            }
             let avg: Float = cnt > 0 ? (sum / Float(cnt)) : 0
-            env[i*2] = avg; env[i*2+1] = avg
+            env[i * 2] = avg
+            env[i * 2 + 1] = avg
         }
         return env
     }
@@ -556,10 +911,17 @@ final class AudioEngineManager: ObservableObject {
     func resetFilteredGainDb() { filteredGainSliderValue = 0.0; filteredGainDb = 0.0 }
 
     // MARK: - Gain mapping
-    private static func filteredGainDbFromSlider(_ v: Double) -> Double {
+    private static func filteredGainMultiplierFromSlider(_ v: Double) -> Double {
         let x = min(max(v, 0.0), 1.0)
-        let exponent = 1.6
-        return 40.0 * pow(x, exponent)
+        let minMultiplier = 1.0
+        let maxMultiplier = 100.0
+        let minLog = log(minMultiplier)
+        let maxLog = log(maxMultiplier)
+        return exp(minLog + (maxLog - minLog) * x)
+    }
+
+    private static func filteredGainDbFromSlider(_ v: Double) -> Double {
+        20.0 * log10(filteredGainMultiplierFromSlider(v))
     }
 
     // MARK: - Header actions
@@ -568,17 +930,66 @@ final class AudioEngineManager: ObservableObject {
     private func _applyMonitoringStateIfNeeded() { guard let monitor = monitorMixer else { return }; monitor.outputVolume = isMonitoring ? 1.0 : 0.0 }
 
     // MARK: - Recording pipeline
-    func toggleRecording() { if isRecording { stopRecordingInternal(async: true) } else { startRecording() } }
+    func toggleRecording() {
+        if isRecording {
+            stopRecordingInternal(async: true)
+        } else {
+            startRecording()
+        }
+    }
+
+    func toggleRecordingPause() {
+        guard isRecording else { return }
+        if isRecordingPaused {
+            resumeRecording()
+        } else {
+            pauseRecording()
+        }
+    }
 
     private func startRecording() {
         guard isRunning else { return }
-        DispatchQueue.main.async { self.isRecording = true }
+        DispatchQueue.main.async {
+            self.isRecording = true
+            self.isRecordingPaused = false
+            self.recordingAccumulatedSeconds = 0
+            self.recordingStartedAt = Date()
+            self.recordingDurationSeconds = 0
+        }
         recordQueue.async { [weak self] in
             guard let self else { return }
             if self.recordingFormat == nil { self.recordingFormat = AVAudioFormat(standardFormatWithSampleRate: self.sampleRate, channels: 1) }
             let url = Self.makeNewRecordingURL()
             let settings: [String: Any] = [ AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: self.sampleRate, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 128_000 ]
-            do { self.recordingFile = try AVAudioFile(forWriting: url, settings: settings) } catch { self.recordingFile = nil; DispatchQueue.main.async { self.isRecording = false } }
+            do {
+                self.recordingFile = try AVAudioFile(forWriting: url, settings: settings)
+            } catch {
+                self.recordingFile = nil
+                DispatchQueue.main.async {
+                    self.isRecording = false
+                    self.isRecordingPaused = false
+                }
+            }
+        }
+    }
+
+    private func pauseRecording() {
+        guard isRecording, !isRecordingPaused else { return }
+        if let startedAt = recordingStartedAt {
+            recordingAccumulatedSeconds += max(0, Date().timeIntervalSince(startedAt))
+        }
+        DispatchQueue.main.async {
+            self.isRecordingPaused = true
+            self.recordingStartedAt = nil
+            self.recordingDurationSeconds = self.recordingAccumulatedSeconds
+        }
+    }
+
+    private func resumeRecording() {
+        guard isRecording, isRecordingPaused else { return }
+        DispatchQueue.main.async {
+            self.isRecordingPaused = false
+            self.recordingStartedAt = Date()
         }
     }
 
@@ -586,7 +997,14 @@ final class AudioEngineManager: ObservableObject {
         let block = { [weak self] in
             guard let self else { return }
             self.recordingFile = nil
-            DispatchQueue.main.async { self.isRecording = false }
+            DispatchQueue.main.async {
+                self.isRecording = false
+                self.isRecordingPaused = false
+                self.recordingStartedAt = nil
+                self.recordingAccumulatedSeconds = 0
+                self.recordingDurationSeconds = 0
+                self.recordingMeterWaveform = []
+            }
             self.reloadRecordingsFromDisk()
         }
         if async { recordQueue.async(execute: block) } else {
@@ -597,16 +1015,18 @@ final class AudioEngineManager: ObservableObject {
     private func writeFilteredSamplesAsync(_ samples: [Float]) {
         recordQueue.async { [weak self] in
             guard let self else { return }
+            guard self.isRecording, !self.isRecordingPaused else { return }
             guard let file = self.recordingFile, let fmt = self.recordingFormat else { return }
             let frameCount = AVAudioFrameCount(samples.count)
             guard let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: frameCount) else { return }
             buf.frameLength = frameCount
             if let dst = buf.floatChannelData?[0] { dst.update(from: samples, count: samples.count) }
-            do { try file.write(from: buf) } catch { self.recordingFile = nil; DispatchQueue.main.async { self.isRecording = false } }
+            do { try file.write(from: buf) } catch { self.recordingFile = nil; DispatchQueue.main.async { self.isRecording = false; self.isRecordingPaused = false } }
         }
     }
 
     // MARK: - Recording list ops
+
     static func recordingsDirectory() -> URL {
         let fm = FileManager.default
         let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first!
@@ -622,53 +1042,6 @@ final class AudioEngineManager: ObservableObject {
         return dir
     }
 
-    func reloadRecordingsFromDisk() {
-        let fm = FileManager.default
-        let recDir = Self.recordingsDirectory()
-        let delDir = Self.recentlyDeletedDirectory()
-        let recURLs = (try? fm.contentsOfDirectory(at: recDir, includingPropertiesForKeys: [.creationDateKey], options: [.skipsHiddenFiles])) ?? []
-        let delURLs = (try? fm.contentsOfDirectory(at: delDir, includingPropertiesForKeys: [.creationDateKey], options: [.skipsHiddenFiles])) ?? []
-        func makeItem(url: URL) -> RecordingItem? {
-            guard url.pathExtension.lowercased() == "m4a" else { return nil }
-            let created = (try? url.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
-            let asset = AVURLAsset(url: url)
-            let seconds = CMTimeGetSeconds(asset.duration)
-            let dur = seconds.isFinite ? seconds : 0
-            return RecordingItem(id: UUID(), url: url, createdAt: created, durationSeconds: dur)
-        }
-        let recItems = recURLs.compactMap { makeItem(url: $0) }.sorted { $0.createdAt > $1.createdAt }
-        let delItems = delURLs.compactMap { makeItem(url: $0) }.sorted { $0.createdAt > $1.createdAt }
-        DispatchQueue.main.async { self.recordings = recItems; self.recentlyDeleted = delItems }
-    }
-
-    func deleteRecording(_ item: RecordingItem) { try? move(item, to: Self.recentlyDeletedDirectory()); reloadRecordingsFromDisk() }
-
-    /// Batch-delete: moves all to Recently Deleted.
-    func deleteRecordings(_ items: [RecordingItem]) {
-        guard !items.isEmpty else { return }
-        for item in items {
-            try? move(item, to: Self.recentlyDeletedDirectory())
-        }
-        reloadRecordingsFromDisk()
-    }
-
-    func permanentlyDeleteRecording(_ item: RecordingItem) { try? FileManager.default.removeItem(at: item.url); reloadRecordingsFromDisk() }
-    func restoreRecording(_ item: RecordingItem) { try? move(item, to: Self.recordingsDirectory()); reloadRecordingsFromDisk() }
-    func renameRecording(_ item: RecordingItem, to newName: String) throws {
-        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        let dst = item.url.deletingLastPathComponent().appendingPathComponent(trimmed).appendingPathExtension("m4a")
-        try FileManager.default.moveItem(at: item.url, to: dst)
-        reloadRecordingsFromDisk()
-    }
-
-    private func move(_ item: RecordingItem, to dir: URL) throws {
-        let fm = FileManager.default
-        let dst = dir.appendingPathComponent(item.url.lastPathComponent)
-        if fm.fileExists(atPath: dst.path) { try fm.removeItem(at: dst) }
-        try fm.moveItem(at: item.url, to: dst)
-    }
-
     static func makeNewRecordingURL() -> URL {
         let dir = recordingsDirectory()
         let fm = FileManager.default
@@ -682,6 +1055,174 @@ final class AudioEngineManager: ObservableObject {
             let name = "录音 \(i).m4a"
             if !existing.contains(name) { return dir.appendingPathComponent(name) }
             i += 1
+        }
+    }
+
+    func reloadRecordingsFromDisk() {
+        // Ensure legacy recordings are migrated before building the list.
+        migrateLegacyRecordingsIfNeeded()
+
+        let fm = FileManager.default
+        let recDir = Self.recordingsDirectory()
+        let delDir = Self.recentlyDeletedDirectory()
+        let recURLs = (try? fm.contentsOfDirectory(at: recDir, includingPropertiesForKeys: [.creationDateKey], options: [.skipsHiddenFiles])) ?? []
+        let delURLs = (try? fm.contentsOfDirectory(at: delDir, includingPropertiesForKeys: [.creationDateKey], options: [.skipsHiddenFiles])) ?? []
+
+        let supportedExts: Set<String> = ["m4a", "wav", "caf", "aif", "aiff", "mp3"]
+
+        func makeItemSync(url: URL) -> RecordingItem? {
+            guard supportedExts.contains(url.pathExtension.lowercased()) else { return nil }
+            let created = (try? url.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
+            // Duration will be loaded async; start with 0 to keep UI responsive.
+            return RecordingItem(id: UUID(), url: url, createdAt: created, durationSeconds: 0)
+        }
+
+        let recItems = recURLs.compactMap { makeItemSync(url: $0) }.sorted { $0.createdAt > $1.createdAt }
+        let delItems = delURLs.compactMap { makeItemSync(url: $0) }.sorted { $0.createdAt > $1.createdAt }
+
+        DispatchQueue.main.async {
+            self.recordings = recItems
+            self.recentlyDeleted = delItems
+        }
+
+        // Load durations asynchronously using iOS 16+ API.
+        Task.detached(priority: .utility) { [weak self] in
+            guard let self else { return }
+
+            func loadDurationSeconds(url: URL) async -> Double {
+                let asset = AVURLAsset(url: url)
+                do {
+                    let d = try await asset.load(.duration)
+                    let seconds = CMTimeGetSeconds(d)
+                    return seconds.isFinite ? seconds : 0
+                } catch {
+                    return 0
+                }
+            }
+
+            let recWithDur: [RecordingItem] = await withTaskGroup(of: RecordingItem?.self) { group in
+                for item in recItems {
+                    group.addTask {
+                        let dur = await loadDurationSeconds(url: item.url)
+                        return RecordingItem(id: item.id, url: item.url, createdAt: item.createdAt, durationSeconds: dur)
+                    }
+                }
+                var out: [RecordingItem] = []
+                for await r in group { if let r { out.append(r) } }
+                return out.sorted { $0.createdAt > $1.createdAt }
+            }
+
+            let delWithDur: [RecordingItem] = await withTaskGroup(of: RecordingItem?.self) { group in
+                for item in delItems {
+                    group.addTask {
+                        let dur = await loadDurationSeconds(url: item.url)
+                        return RecordingItem(id: item.id, url: item.url, createdAt: item.createdAt, durationSeconds: dur)
+                    }
+                }
+                var out: [RecordingItem] = []
+                for await r in group { if let r { out.append(r) } }
+                return out.sorted { $0.createdAt > $1.createdAt }
+            }
+
+            await MainActor.run {
+                self.recordings = recWithDur
+                self.recentlyDeleted = delWithDur
+            }
+        }
+    }
+
+    func deleteRecording(_ item: RecordingItem) {
+        try? move(item, to: Self.recentlyDeletedDirectory())
+        reloadRecordingsFromDisk()
+    }
+
+    /// Batch-delete: moves all to Recently Deleted.
+    func deleteRecordings(_ items: [RecordingItem]) {
+        guard !items.isEmpty else { return }
+        for item in items { try? move(item, to: Self.recentlyDeletedDirectory()) }
+        reloadRecordingsFromDisk()
+    }
+
+    func permanentlyDeleteRecording(_ item: RecordingItem) {
+        try? FileManager.default.removeItem(at: item.url)
+        reloadRecordingsFromDisk()
+    }
+
+    func permanentlyDeleteRecordings(_ items: [RecordingItem]) {
+        guard !items.isEmpty else { return }
+        for item in items { try? FileManager.default.removeItem(at: item.url) }
+        reloadRecordingsFromDisk()
+    }
+
+    func restoreRecording(_ item: RecordingItem) {
+        try? move(item, to: Self.recordingsDirectory())
+        reloadRecordingsFromDisk()
+    }
+
+    func restoreRecordings(_ items: [RecordingItem]) {
+        guard !items.isEmpty else { return }
+        for item in items { try? move(item, to: Self.recordingsDirectory()) }
+        reloadRecordingsFromDisk()
+    }
+
+    /// Rename a recording file (keeps it in the same folder). The UI passes a base name without extension.
+    func renameRecording(_ item: RecordingItem, to newName: String) throws {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let dst = item.url.deletingLastPathComponent()
+            .appendingPathComponent(trimmed)
+            .appendingPathExtension(item.url.pathExtension.isEmpty ? "m4a" : item.url.pathExtension)
+        try FileManager.default.moveItem(at: item.url, to: dst)
+        reloadRecordingsFromDisk()
+    }
+
+    private func move(_ item: RecordingItem, to dir: URL) throws {
+        let fm = FileManager.default
+        let dst = dir.appendingPathComponent(item.url.lastPathComponent)
+        if fm.fileExists(atPath: dst.path) { try fm.removeItem(at: dst) }
+        try fm.moveItem(at: item.url, to: dst)
+    }
+
+    // MARK: - Start / Stop helpers
+
+    /// Returns true if we can proceed starting the engine now.
+    /// If permission is undetermined, it will request and return false (call will re-enter start on success).
+    private func ensureRecordPermissionForStart() -> Bool {
+        if #available(iOS 17.0, *) {
+            switch AVAudioApplication.shared.recordPermission {
+            case .granted:
+                return true
+            case .undetermined:
+                AVAudioApplication.requestRecordPermission { [weak self] ok in
+                    guard let self else { return }
+                    if ok {
+                        self.engineQueue.async { self._startLocked() }
+                    }
+                }
+                return false
+            case .denied:
+                return false
+            @unknown default:
+                return false
+            }
+        } else {
+            let session = AVAudioSession.sharedInstance()
+            switch session.recordPermission {
+            case .granted:
+                return true
+            case .undetermined:
+                session.requestRecordPermission { [weak self] ok in
+                    guard let self else { return }
+                    if ok {
+                        self.engineQueue.async { self._startLocked() }
+                    }
+                }
+                return false
+            case .denied:
+                return false
+            @unknown default:
+                return false
+            }
         }
     }
 
@@ -742,46 +1283,10 @@ final class AudioEngineManager: ObservableObject {
 
     // MARK: - EQ rebuild / response
 
-    /// Rebuilds EQ object based on current UI parameters.
-    /// Must execute on `ringQueue` to keep state consistent.
-    private func rebuildEQAsync(resetState: Bool) {
-        ringQueue.async { [weak self] in
-            guard let self else { return }
-
-            let sr = max(self.sampleRate, 8_000)
-
-            if self.eqEnabled {
-                if self.eq == nil {
-                    self.eq = ParametricEQ(sampleRate: sr, bands: self.eqBands)
-                } else {
-                    self.eq?.sampleRate = sr
-                    self.eq?.bands = self.eqBands
-                    self.eq?.rebuild(resetState: resetState)
-                }
-            } else {
-                self.eq = nil
-            }
-
-            // Update frequency response curve (always compute, but show disabled state in UI via opacity).
-            let freqs = Self.defaultEQResponseFrequencies()
-            let mags: [Double]
-            if self.eqEnabled {
-                // Use a temporary EQ instance so we don't disturb real-time filter state.
-                var tmp = ParametricEQ(sampleRate: sr, bands: self.eqBands)
-                mags = tmp.magnitudeResponse(frequenciesHz: freqs)
-            } else {
-                mags = Array(repeating: 1.0, count: freqs.count)
-            }
-
-            DispatchQueue.main.async {
-                self.eqResponseFrequenciesHz = freqs
-                self.eqResponseMagnitudes = mags
-            }
-        }
-    }
+    // The actual EQ update and ramping is now handled in the audio thread (see handleInputBuffer/injectSamplesThroughDSP).
 
     private static func defaultEQResponseFrequencies() -> [Double] {
-        // Log-spaced points from 20 Hz to 20 kHz.
+        // Log-spaced points froC m 20 Hz to 20 kHz.
         let minF = 20.0
         let maxF = 20_000.0
         let points = 240
@@ -837,10 +1342,13 @@ final class AudioEngineManager: ObservableObject {
         guard testSourceNode == nil else { return }
 
         // Fixed amplitude 0.8, frequency 100 Hz
-        testCycleBuffer = makeOneCycleVVVFBuffer(frequencyHz: 100.0, amplitude: 0.8)
+        testCycleBuffer = makeOneCycleVVVFBuffer(frequencyHz: 100.0, amplitude: 0.7)
         testCycleReadIndex = 0
 
-        let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1) else {
+            print("Error: Could not create test signal format")
+            return
+        }
 
         let node = AVAudioSourceNode(format: format) { [weak self] _, _, frameCount, audioBufferList -> OSStatus in
             guard let self else { return noErr }
@@ -936,38 +1444,133 @@ final class AudioEngineManager: ObservableObject {
     }
 
     private func injectSamplesThroughDSP(_ samples: [Float]) {
-        let gain = Float(pow(10.0, filteredGainDb / 20.0))
-        ringQueue.async { [weak self] in
-            guard let self else { return }
+        // Use the same realtime DSP path as the mic tap to avoid different behavior.
+        // Important: this is called from the test source node render callback.
+        let n = samples.count
+        guard n > 0 else { return }
 
-            self.pushSamples(&self.rawRing, &self.rawWriteIndex, samples: samples)
+        // Advance coarse DSP time (used for rate limiting)
+        let srSnapshot = max(self.sampleRate, 8_000)
+        dspTimeSeconds += Double(n) / srSnapshot
 
-            var out = samples
-            if gain.isFinite, gain != 1.0 {
-                for i in 0..<out.count { out[i] *= gain }
+        let contextGainDb = self.filteredGainDb
+        let gain = Float(pow(10.0, contextGainDb / 20.0))
+
+        // Apply pending params here too (rate-limited)
+        if os_unfair_lock_trylock(&self.paramLock) {
+            if self.pendingParamsDirty {
+                let now = dspTimeSeconds
+                let minInterval = 1.0 / max(dspParamUpdateMaxRateHz, 1.0)
+                let canApply = (lastParamApplyTimeSeconds < 0) || ((now - lastParamApplyTimeSeconds) >= minInterval)
+
+                let p = self.pendingParams
+                self.pendingParamsDirty = false
+                os_unfair_lock_unlock(&self.paramLock)
+
+                if canApply {
+                    lastParamApplyTimeSeconds = now
+                    os_unfair_lock_lock(&self.dspLock)
+                    self.applyFilterParamsSmoothed(p, frameCount: n)
+                    os_unfair_lock_unlock(&self.dspLock)
+                }
+            } else {
+                os_unfair_lock_unlock(&self.paramLock)
+            }
+        }
+
+        // DSP
+        os_unfair_lock_lock(&self.dspLock)
+
+        self.pushSamples(&self.rawRing, &self.rawWriteIndex, samples: samples)
+
+        var out = samples
+        if gain.isFinite, gain != 1.0 {
+            for i in 0..<out.count { out[i] *= gain }
+        }
+
+        if self.highPassEnabled, var hp = self.highPassFilter {
+            hp.process(&out)
+            self.highPassFilter = hp
+        }
+        if self.lowPassEnabled, var lp = self.lowPassFilter {
+            lp.process(&out)
+            self.lowPassFilter = lp
+        }
+
+        if self.eqEnabled {
+            // Check for pending EQ parameter updates
+            if os_unfair_lock_trylock(&self.eqParamLock) {
+                if self.pendingEQDirty {
+                    let sr = max(self.sampleRate, 8_000)
+                    let nowBands = self.eq?.bands ?? []
+                    let newBands = self.pendingEQBands
+                    let resetState = self.pendingEQResetState
+                    self.pendingEQDirty = false
+                    self.pendingEQResetState = false
+                    os_unfair_lock_unlock(&self.eqParamLock)
+
+                    if resetState || nowBands.count != newBands.count {
+                        // Immediate reset if count changes or reset requested
+                        self.eq = ParametricEQ(sampleRate: sr, bands: newBands)
+                        self.eqRamp.reset()
+                    } else if nowBands != newBands {
+                        // Start ramp
+                        let rampFrames = max(1, Int((self.eqRampSeconds * sr).rounded()))
+                        self.eqRamp.isActive = true
+                        self.eqRamp.totalFrames = rampFrames
+                        self.eqRamp.remainingFrames = rampFrames
+                        self.eqRamp.start = nowBands
+                        self.eqRamp.target = newBands
+                    }
+                } else {
+                    os_unfair_lock_unlock(&self.eqParamLock)
+                }
             }
 
-            if self.highPassEnabled, var hp = self.highPassFilter {
-                hp.process(&out)
-                self.highPassFilter = hp
-            }
-            if self.lowPassEnabled, var lp = self.lowPassFilter {
-                lp.process(&out)
-                self.lowPassFilter = lp
-            }
+            // Step ramp if active
+            if self.eqRamp.isActive, var eq = self.eq {
+                let total = max(self.eqRamp.totalFrames, 1)
+                let advance = min(out.count, self.eqRamp.remainingFrames)
+                let remainingAfter = self.eqRamp.remainingFrames - advance
+                let t = Double(total - remainingAfter) / Double(total)
+                let n = min(self.eqRamp.start.count, self.eqRamp.target.count)
+                var interpBands: [EQBand] = []
+                for i in 0..<n {
+                    let a = self.eqRamp.start[i]
+                    let b = self.eqRamp.target[i]
+                    let interp = EQBand(
+                        enabled: b.enabled,
+                        type: b.type,
+                        frequencyHz: a.frequencyHz + (b.frequencyHz - a.frequencyHz) * t,
+                        q: a.q + (b.q - a.q) * t,
+                        gainDb: a.gainDb + (b.gainDb - a.gainDb) * t
+                    )
+                    interpBands.append(interp)
+                }
+                eq.bands = interpBands
+                eq.rebuild(resetState: false)
+                eq.process(&out)
+                self.eq = eq
 
-            if self.eqEnabled, var eq = self.eq {
+                self.eqRamp.remainingFrames = remainingAfter
+                if self.eqRamp.remainingFrames <= 0 {
+                    // Finish: promote the new bands
+                    self.eq = ParametricEQ(sampleRate: eq.sampleRate, bands: self.eqRamp.target)
+                    self.eqRamp.reset()
+                }
+            } else if var eq = self.eq {
                 eq.process(&out)
                 self.eq = eq
             }
-
-            self.pushSamples(&self.filteredRing, &self.filteredWriteIndex, samples: out)
-
-            if self.isRecording { self.writeFilteredSamplesAsync(out) }
         }
-    }
 
-    // MARK: - Audio session + routing
+        self.pushSamples(&self.filteredRing, &self.filteredWriteIndex, samples: out)
+
+        os_unfair_lock_unlock(&self.dspLock)
+
+        if self.isRecording { self.writeFilteredSamplesAsync(out) }
+        self.emitFilteredSamples(out)
+    }
 
     private var audioSessionObserversInstalled = false
 
@@ -978,17 +1581,11 @@ final class AudioEngineManager: ObservableObject {
             options: [
                 .allowBluetoothHFP,
                 .allowBluetoothA2DP
-                // Do NOT include .defaultToSpeaker
             ]
         )
-        // Use .videoRecording to avoid "phone-like" processing (band-passing) and prefer A2DP
-        // while usually still ignoring the mute switch (since it's a recording category).
         try session.setMode(.videoRecording)
-        do { try session.setPreferredIOBufferDuration(0.005) } catch { /* ignore */ }
-
-
+        do { try session.setPreferredIOBufferDuration(0.005) } catch { }
         try session.setActive(true)
-
         installAudioSessionObserversIfNeeded()
         updateDebugTexts(note: "session configured")
     }
@@ -1003,7 +1600,6 @@ final class AudioEngineManager: ObservableObject {
     }
 
     @objc private func handleAudioSessionRouteChange(_ notification: Notification) {
-        // Don’t re-configure the session here: that can override the user’s AirPods choice.
         engineQueue.async { [weak self] in
             guard let self else { return }
             self._applyMonitoringStateIfNeeded()
@@ -1020,10 +1616,8 @@ final class AudioEngineManager: ObservableObject {
 
         switch type {
         case .began:
-            // Keep state; engine may stop delivering buffers.
             break
         case .ended:
-            // When interruption ends, we may need to reactivate the session.
             engineQueue.async { [weak self] in
                 guard let self else { return }
                 do {
@@ -1034,6 +1628,212 @@ final class AudioEngineManager: ObservableObject {
             }
         @unknown default:
             break
+        }
+    }
+
+    func addFilteredSampleConsumer(_ consumer: @escaping ([Float], Double) -> Void) -> UUID {
+        let id = UUID()
+        filteredSampleConsumersQueue.sync {
+            filteredSampleConsumers[id] = consumer
+        }
+        return id
+    }
+
+    func removeFilteredSampleConsumer(_ id: UUID) {
+        _ = filteredSampleConsumersQueue.sync {
+            filteredSampleConsumers.removeValue(forKey: id)
+        }
+    }
+
+    private func emitFilteredSamples(_ samples: [Float]) {
+        guard !samples.isEmpty else { return }
+        let sr = sampleRate
+        let consumers = filteredSampleConsumersQueue.sync { Array(filteredSampleConsumers.values) }
+        guard !consumers.isEmpty else { return }
+        for consumer in consumers { consumer(samples, sr) }
+    }
+
+    @MainActor
+    func ensureVideoPermission() async -> Bool {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            return true
+        case .notDetermined:
+            return await AVCaptureDevice.requestAccess(for: .video)
+        case .denied, .restricted:
+            return false
+        @unknown default:
+            return false
+        }
+    }
+
+    // MARK: - Realtime parameter smoothing (zipper/click reduction)
+
+    /// How often we allow DSP parameter retunes (Hz). Higher = more responsive, lower = smoother.
+    private let dspParamUpdateMaxRateHz: Double = 60.0
+
+    /// Crossfade duration (seconds) when swapping EQ coefficient sets.
+    private let eqCrossfadeSeconds: Double = 0.010
+
+    /// Cutoff ramp duration (seconds) for LP/HP changes.
+    private let cutoffRampSeconds: Double = 0.010
+
+    /// Render-time tracking.
+    private var dspTimeSeconds: Double = 0
+    private var lastParamApplyTimeSeconds: Double = -1
+
+    /// Active ramp state for filters.
+    private struct CutoffRampState {
+        var isActive: Bool = false
+        var remainingFrames: Int = 0
+        var totalFrames: Int = 0
+
+        var startLp: [Double] = []
+        var targetLp: [Double] = []
+
+        var startHp: [Double] = []
+        var targetHp: [Double] = []
+
+        mutating func reset() {
+            isActive = false
+            remainingFrames = 0
+            totalFrames = 0
+            startLp = []
+            targetLp = []
+            startHp = []
+            targetHp = []
+        }
+    }
+
+    private var cutoffRamp = CutoffRampState()
+
+    /// EQ crossfade state.
+    private struct EQCrossfadeState {
+        var isActive: Bool = false
+        var remainingFrames: Int = 0
+        var totalFrames: Int = 0
+        var oldEQ: ParametricEQ?
+        var newEQ: ParametricEQ?
+
+        mutating func reset() {
+            isActive = false
+            remainingFrames = 0
+            totalFrames = 0
+            oldEQ = nil
+            newEQ = nil
+        }
+    }
+
+    private var eqXfade = EQCrossfadeState()
+
+    // MARK: - Smoothed filter param application
+
+    /// Applies filter params with a short cutoff ramp to reduce clicks/zipper noise.
+    /// Must be called under `dspLock`.
+    private func applyFilterParamsSmoothed(_ p: FilterParams, frameCount n: Int) {
+        let sr = max(self.sampleRate, 8_000)
+
+        // If enable/order toggles changed, apply immediately (but still try to avoid state resets).
+        let enableOrOrderChanged = (p.lpEnabled != appliedParams.lpEnabled) || (p.hpEnabled != appliedParams.hpEnabled) ||
+            (p.lpOrder != appliedParams.lpOrder) || (p.hpOrder != appliedParams.hpOrder)
+
+        // If we're already ramping, just update targets to the newest request.
+        if cutoffRamp.isActive {
+            cutoffRamp.targetLp = p.lpCutoffs
+            cutoffRamp.targetHp = p.hpCutoffs
+            appliedParams.lpEnabled = p.lpEnabled
+            appliedParams.hpEnabled = p.hpEnabled
+            appliedParams.lpOrder = p.lpOrder
+            appliedParams.hpOrder = p.hpOrder
+            appliedParams.lpCutoffs = p.lpCutoffs
+            appliedParams.hpCutoffs = p.hpCutoffs
+            return
+        }
+
+        // Start a new ramp if only cutoffs changed.
+        let cutoffsChanged = (p.lpCutoffs != appliedParams.lpCutoffs) || (p.hpCutoffs != appliedParams.hpCutoffs)
+
+        if enableOrOrderChanged {
+            // Apply directly; this may rebuild filters. Try to avoid resetState on pure cutoff changes.
+            applyFilterParams(p)
+            cutoffRamp.reset()
+            return
+        }
+
+        if cutoffsChanged {
+            // Setup ramp
+            let rampFrames = max(1, Int((cutoffRampSeconds * sr).rounded()))
+            cutoffRamp.isActive = true
+            cutoffRamp.totalFrames = rampFrames
+            cutoffRamp.remainingFrames = rampFrames
+
+            cutoffRamp.startLp = appliedParams.lpCutoffs
+            cutoffRamp.targetLp = p.lpCutoffs
+            cutoffRamp.startHp = appliedParams.hpCutoffs
+            cutoffRamp.targetHp = p.hpCutoffs
+
+            // Make sure arrays are same length for interpolation
+            let lpCount = max(cutoffRamp.startLp.count, cutoffRamp.targetLp.count)
+            let hpCount = max(cutoffRamp.startHp.count, cutoffRamp.targetHp.count)
+            cutoffRamp.startLp += Array(repeating: cutoffRamp.startLp.last ?? 15_000.0, count: max(0, lpCount - cutoffRamp.startLp.count))
+            cutoffRamp.targetLp += Array(repeating: cutoffRamp.targetLp.last ?? 15_000.0, count: max(0, lpCount - cutoffRamp.targetLp.count))
+            cutoffRamp.startHp += Array(repeating: cutoffRamp.startHp.last ?? 20.0, count: max(0, hpCount - cutoffRamp.startHp.count))
+            cutoffRamp.targetHp += Array(repeating: cutoffRamp.targetHp.last ?? 20.0, count: max(0, hpCount - cutoffRamp.targetHp.count))
+
+            // Update appliedParams to the latest requested (so future comparisons work)
+            appliedParams = p
+        }
+
+        // Step ramp this buffer (may run multiple buffers to complete)
+        if cutoffRamp.isActive {
+            stepCutoffRamp(bufferFrames: n)
+        }
+    }
+
+    /// Advances cutoff ramp by `bufferFrames` and updates filter objects.
+    /// Must be called under `dspLock`.
+    private func stepCutoffRamp(bufferFrames: Int) {
+        guard cutoffRamp.isActive else { return }
+        let sr = max(self.sampleRate, 8_000)
+
+        // Progress based on frames; clamp to avoid overshoot.
+        let remainingBefore = cutoffRamp.remainingFrames
+        let advance = min(bufferFrames, remainingBefore)
+        let remainingAfter = remainingBefore - advance
+
+        let total = max(cutoffRamp.totalFrames, 1)
+        let t = Double(total - remainingAfter) / Double(total) // 0..1
+
+        func lerpArray(_ a: [Double], _ b: [Double], t: Double) -> [Double] {
+            let n = max(a.count, b.count)
+            if n == 0 { return [] }
+            var out = [Double](repeating: 0, count: n)
+            for i in 0..<n {
+                let av = (i < a.count) ? a[i] : (a.last ?? 0)
+                let bv = (i < b.count) ? b[i] : (b.last ?? 0)
+                out[i] = av + (bv - av) * t
+            }
+            return out
+        }
+
+        let lpNow = lerpArray(cutoffRamp.startLp, cutoffRamp.targetLp, t: t)
+        let hpNow = lerpArray(cutoffRamp.startHp, cutoffRamp.targetHp, t: t)
+
+        // Apply intermediate cutoffs WITHOUT resetting state.
+        if lowPassFilter != nil {
+            lowPassFilter?.sampleRate = sr
+            lowPassFilter?.cutoffs = lpNow
+            lowPassFilter?.rebuild(resetState: false)
+        }
+        if highPassFilter != nil {
+            highPassFilter?.sampleRate = sr
+            highPassFilter?.cutoffs = hpNow
+            highPassFilter?.rebuild(resetState: false)
+        }
+
+        cutoffRamp.remainingFrames = remainingAfter
+        if cutoffRamp.remainingFrames <= 0 {
+            cutoffRamp.reset()
         }
     }
 }
