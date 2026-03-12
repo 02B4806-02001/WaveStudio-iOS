@@ -35,8 +35,8 @@ struct OscopeMainView: View {
     @State private var lowPassOrder: Int = 1
     @State private var highPassOrder: Int = 1
 
-    @State private var lowPassCutoffHz: Double = 18000
-    @State private var highPassCutoffHz: Double = 100
+    @State private var lowPassCutoffHz: Double = 30000
+    @State private var highPassCutoffHz: Double = 30
 
     @State private var lowPassSliderValue: Double = 0.0
     @State private var highPassSliderValue: Double = 0.0
@@ -149,19 +149,16 @@ struct OscopeMainView: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            // 顶部自定义标题（比导航栏更贴顶，也更省空间）
             HStack {
-                Text("WaveStudio v0.8.1")
+                Text("WaveStudio v0.8.3")
                     .font(.title3.weight(.semibold).monospaced())
                 Spacer()
 
-                // 输出路由选择（AirPods/扬声器/其他）
                 AudioRoutePicker()
                     .frame(width: 28, height: 28)
                     .accessibilityLabel("选择输出设备")
             }
 
-            // 当前输入输出路由（调试/确认用）
             if showsTopDebugInfo && !audio.audioRouteDebugText.isEmpty {
                 Text(audio.audioRouteDebugText)
                     .font(.system(.footnote, design: .monospaced))
@@ -170,7 +167,6 @@ struct OscopeMainView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            // 固定在顶部的两条波形
             VStack(spacing: 4) {
                 HStack {
                     (Text("滤波前波形 (缩放: ") +
@@ -197,7 +193,6 @@ struct OscopeMainView: View {
                 .gesture(
                     DragGesture()
                         .onChanged { g in
-                            // If axis not locked, determine it
                             if rawDragLockedAxis == nil {
                                 if abs(g.translation.width) > abs(g.translation.height) {
                                     rawDragLockedAxis = .horizontal
@@ -206,17 +201,14 @@ struct OscopeMainView: View {
                                 }
                             }
 
-                            // Horizontal Drag -> Window Time (Synched)
                             if rawDragLockedAxis == .horizontal {
                                 if dragStartTimeSlider == nil { dragStartTimeSlider = timeSliderValue }
                                 if let start = dragStartTimeSlider {
-                                    // Sensitivity: increased divisor for finer control
                                     let delta = g.translation.width / 1000.0
                                     timeSliderValue = min(max(start + delta, 0.0), 1.0)
                                 }
                             }
 
-                            // Vertical Drag -> Amp Scale (Pre-filter)
                             if rawDragLockedAxis == .vertical {
                                 if dragStartAmpSlider == nil { dragStartAmpSlider = ampSliderValue }
                                 if let start = dragStartAmpSlider {
@@ -260,7 +252,6 @@ struct OscopeMainView: View {
                 .gesture(
                     DragGesture()
                         .onChanged { g in
-                            // If axis not locked, determine it
                             if filteredDragLockedAxis == nil {
                                 if abs(g.translation.width) > abs(g.translation.height) {
                                     filteredDragLockedAxis = .horizontal
@@ -269,7 +260,6 @@ struct OscopeMainView: View {
                                 }
                             }
 
-                            // Horizontal Drag -> Window Time (Synched)
                             if filteredDragLockedAxis == .horizontal {
                                 if dragStartTimeSlider == nil { dragStartTimeSlider = timeSliderValue }
                                 if let start = dragStartTimeSlider {
@@ -278,7 +268,6 @@ struct OscopeMainView: View {
                                 }
                             }
 
-                            // Vertical Drag -> Filtered Amp Scale (Post-filter)
                             if filteredDragLockedAxis == .vertical {
                                 if dragStartFilteredAmpSlider == nil { dragStartFilteredAmpSlider = filteredAmpSliderValue }
                                 if let start = dragStartFilteredAmpSlider {
@@ -298,7 +287,6 @@ struct OscopeMainView: View {
 
             headerControls
 
-            // 下方设置区可滚动，后续均衡器直接往里面加
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     timeAndZoomSection
@@ -361,15 +349,13 @@ struct OscopeMainView: View {
             audio.filteredAmpScale = filteredAmpScale
             audio.filteredGainSliderValue = 0.0
 
-            // Wire filter UI defaults into audio on first appear
-            audio.lowPassEnabled = lowPassEnabled
-            audio.highPassEnabled = highPassEnabled
+            audio.lowPassEnabled = true
+            audio.highPassEnabled = true
             audio.lowPassOrder = lowPassOrder
             audio.highPassOrder = highPassOrder
             audio.lowPassCutoffHz = lowPassCutoffHz
             audio.highPassCutoffHz = highPassCutoffHz
 
-            // Sync extra cutoffs from local state to audio engine
             for i in 0..<8 {
                 if i < extraHighPassSliderValues.count, i < audio.highPassExtraCutoffs.count {
                     let hz = Self.extraHpHzFromSlider(extraHighPassSliderValues[i])
@@ -379,33 +365,21 @@ struct OscopeMainView: View {
 
             audio.reloadRecordingsFromDisk()
         }
-        // Keep engine parameters in sync with UI changes
-        .onChange(of: lowPassEnabled) { _, v in audio.lowPassEnabled = v }
-        .onChange(of: highPassEnabled) { _, v in audio.highPassEnabled = v }
         .onChange(of: lowPassOrder) { _, v in audio.lowPassOrder = v }
         .onChange(of: highPassOrder) { oldOrder, newOrder in
             audio.highPassOrder = newOrder
 
-            // When increasing order, sync newly revealed extra stages to main cutoff
             if newOrder > oldOrder {
                 let currentHz = highPassCutoffHz
-                // Clamp main Hz to the extra slider range (20-1000)
                 var targetHz = min(max(currentHz, Self.extraHpMin), Self.extraHpMax)
-
-                // Quantize to match display rules (so it snaps to 550 instead of 554, etc.)
                 targetHz = quantizeHighPassCutoffHz(targetHz)
-
                 let targetSliderVal = Self.extraHpSliderFromHz(targetHz)
-
-                // Extra parameters use indices starting from 0 (for 2nd stage)
-                // Order 1 -> uses 0 extras. Order 2 -> uses 1 extra (index 0).
                 let startIdx = max(0, oldOrder - 1)
                 let endIdx = max(0, newOrder - 1)
 
                 for i in startIdx..<endIdx {
                     if i < extraHighPassSliderValues.count {
                         extraHighPassSliderValues[i] = targetSliderVal
-                        // Update audio engine immediately
                         if i < audio.highPassExtraCutoffs.count {
                             audio.highPassExtraCutoffs[i] = (targetHz * 10).rounded() / 10
                         }
@@ -415,7 +389,6 @@ struct OscopeMainView: View {
         }
         .onChange(of: lowPassCutoffHz) { _, v in audio.lowPassCutoffHz = v }
         .onChange(of: highPassCutoffHz) { _, v in audio.highPassCutoffHz = v }
-        // Move waveform slider logic here to ensure it runs even when DisclosureGroup is collapsed
         .onChange(of: timeSliderValue) { _, newValue in
             let minLog = log(minWindowMs)
             let maxLog = log(maxWindowMs)
@@ -444,12 +417,13 @@ struct OscopeMainView: View {
         }
     }
 
+    private var activeFilterColor: Color { .blue }
+
     // MARK: - Sync Logic
 
     private func syncFromAudioEngine() {
-        // Sync Enabled States
-        lowPassEnabled = audio.lowPassEnabled
-        highPassEnabled = audio.highPassEnabled
+        lowPassEnabled = true
+        highPassEnabled = true
 
         // Sync Orders
         lowPassOrder = audio.lowPassOrder
@@ -643,7 +617,8 @@ struct OscopeMainView: View {
                         DisclosureGroup(isExpanded: $showLowPassControls) {
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack(spacing: 10) {
-                                    Toggle("是否启用", isOn: $lowPassEnabled)
+                                    Text("低通")
+                                        .font(.headline)
                                     Spacer(minLength: 0)
                                     Text(String(format: "%d阶", lowPassOrder))
                                         .font(.system(.body, design: .monospaced))
@@ -670,10 +645,8 @@ struct OscopeMainView: View {
 
                                 Slider(value: $lowPassSliderValue, in: 0...1)
                                     .onChange(of: lowPassSliderValue) { _, newValue in
-                                        // Use continuous value (unquantized) for actual processing
                                         lowPassCutoffHz = lowPassHzFromSlider(newValue)
                                     }
-                                    .disabled(!lowPassEnabled)
 
                                 HStack {
                                     Text(String(format: "%.0f", minLowPassCutoff))
@@ -685,15 +658,17 @@ struct OscopeMainView: View {
                                 .padding(.top, -6)
                             }
                         } label: {
-                            HStack {
+                            HStack(spacing: 10) {
                                 Text("低通")
                                 Spacer()
-                                if !showLowPassControls {
-                                    Text(String(format: "%.0fHz  %d阶  %@", quantizeLowPassCutoffHz(lowPassCutoffHz), lowPassOrder, lowPassEnabled ? "已启用" : "未启用"))
-                                        .font(.system(.callout, design: .monospaced))
-                                        .monospacedDigit()
-                                        .foregroundStyle(lowPassEnabled ? .primary : .secondary)
-                                }
+                                Text(String(format: "%.0fHz", quantizeLowPassCutoffHz(lowPassCutoffHz)))
+                                    .font(.system(.callout, design: .monospaced))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.primary)
+                                Text(String(format: "%d阶", lowPassOrder))
+                                    .font(.system(.callout, design: .monospaced))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.primary)
                             }
                         }
 
@@ -704,7 +679,8 @@ struct OscopeMainView: View {
                         DisclosureGroup(isExpanded: $showHighPassControls) {
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack(spacing: 10) {
-                                    Toggle("是否启用", isOn: $highPassEnabled)
+                                    Text("高通")
+                                        .font(.headline)
                                     Spacer(minLength: 0)
                                     Text(String(format: "%d阶", highPassOrder))
                                         .font(.system(.body, design: .monospaced))
@@ -731,10 +707,8 @@ struct OscopeMainView: View {
 
                                 Slider(value: $highPassSliderValue, in: 0...1)
                                     .onChange(of: highPassSliderValue) { _, newValue in
-                                        // Use continuous value (unquantized) for actual processing
                                         highPassCutoffHz = highPassHzFromSlider(newValue)
                                     }
-                                    .disabled(!highPassEnabled)
 
                                 HStack {
                                     Text(String(format: "%.0f", minHighPassCutoff))
@@ -796,15 +770,17 @@ struct OscopeMainView: View {
                                 }
                             }
                         } label: {
-                            HStack {
+                            HStack(spacing: 10) {
                                 Text("高通")
                                 Spacer()
-                                if !showHighPassControls {
-                                    Text(String(format: "%.0fHz  %d阶  %@", quantizeHighPassCutoffHz(highPassCutoffHz), highPassOrder, highPassEnabled ? "已启用" : "未启用"))
-                                        .font(.system(.callout, design: .monospaced))
-                                        .monospacedDigit()
-                                        .foregroundStyle(highPassEnabled ? .primary : .secondary)
-                                }
+                                Text(String(format: "%.0fHz", quantizeHighPassCutoffHz(highPassCutoffHz)))
+                                    .font(.system(.callout, design: .monospaced))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.primary)
+                                Text(String(format: "%d阶", highPassOrder))
+                                    .font(.system(.callout, design: .monospaced))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.primary)
                             }
                         }
                     }

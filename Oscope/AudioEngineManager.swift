@@ -189,9 +189,9 @@ final class AudioEngineManager: ObservableObject {
     // flooding the dispatch queue with update blocks when sliders are dragged rapidly.
 
     /// Low-pass enable switch.
-    @Published var lowPassEnabled: Bool = false { didSet { updateFilterParams() } }
+    @Published var lowPassEnabled: Bool = true { didSet { updateFilterParams() } }
     /// High-pass enable switch.
-    @Published var highPassEnabled: Bool = false { didSet { updateFilterParams() } }
+    @Published var highPassEnabled: Bool = true { didSet { updateFilterParams() } }
 
     /// Integer order (0...8 suggested) for low-pass.
     @Published var lowPassOrder: Int = 1 { didSet { updateFilterParams() } }
@@ -199,15 +199,15 @@ final class AudioEngineManager: ObservableObject {
     @Published var highPassOrder: Int = 1 { didSet { updateFilterParams() } }
 
     /// Cutoff for low-pass.
-    @Published var lowPassCutoffHz: Double = 15_000 { didSet { updateFilterParams() } }
+    @Published var lowPassCutoffHz: Double = 30_000 { didSet { updateFilterParams() } }
     /// Cutoff for high-pass.
-    @Published var highPassCutoffHz: Double = 20 { didSet { updateFilterParams() } }
+    @Published var highPassCutoffHz: Double = 30 { didSet { updateFilterParams() } }
     
     /// Additional cutoffs for stages 2..N of the high-pass filter.
-    @Published var highPassExtraCutoffs: [Double] = Array(repeating: 20.0, count: 8) { didSet { updateFilterParams() } }
+    @Published var highPassExtraCutoffs: [Double] = Array(repeating: 30.0, count: 8) { didSet { updateFilterParams() } }
     
     /// Additional cutoffs for stages 2..N of the low-pass filter.
-    @Published var lowPassExtraCutoffs: [Double] = Array(repeating: 25000.0, count: 8) { didSet { updateFilterParams() } }
+    @Published var lowPassExtraCutoffs: [Double] = Array(repeating: 30000.0, count: 8) { didSet { updateFilterParams() } }
 
     private struct FilterParams {
         var lpEnabled: Bool = false

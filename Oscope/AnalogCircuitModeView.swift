@@ -7,11 +7,11 @@ struct AnalogCircuitModeView: View {
     // 0.0 (-135deg, Left) -> 100kΩ
     // 1.0 (+135deg, Right) -> 1kΩ
     // Low Pass default: 1kΩ (pos 1.0) -> High cut-off (Passes more)
-    @State private var knob1Pos: Double = 1.0 
-    @State private var knob2Pos: Double = 1.0 
+    @State private var knob1Pos: Double = 1.0
+    @State private var knob2Pos: Double = 1.0
     // High Pass default: 100kΩ (pos 0.0) -> Low cut-off (Passes more)
-    @State private var knob3Pos: Double = 0.0 
-    @State private var knob4Pos: Double = 0.0 
+    @State private var knob3Pos: Double = 0.0
+    @State private var knob4Pos: Double = 0.0
     
     @State private var knob1Enabled: Bool = false
     @State private var knob2Enabled: Bool = true
@@ -160,6 +160,8 @@ struct AnalogCircuitModeView: View {
         // --- Low Pass Sync ---
         let lpEnabled = audio.lowPassEnabled
         let lpOrder = audio.lowPassOrder
+        knob1Enabled = lpOrder >= 2
+        knob2Enabled = true
         
         if !lpEnabled {
             knob1Enabled = false
@@ -218,6 +220,9 @@ struct AnalogCircuitModeView: View {
         // --- High Pass Sync ---
         let hpEnabled = audio.highPassEnabled
         let hpOrder = audio.highPassOrder
+        
+        knob3Enabled = true
+        knob4Enabled = hpOrder >= 2
         
         if !hpEnabled {
             knob3Enabled = false
@@ -361,7 +366,12 @@ struct AnalogCircuitModeView: View {
         if let v = lp2 { lpCutoffs.append(v) }
         
         if lpCutoffs.isEmpty {
-            audio.lowPassEnabled = false
+            audio.lowPassEnabled = true
+            audio.lowPassOrder = 1
+            audio.lowPassCutoffHz = 30_000
+            if audio.lowPassExtraCutoffs.count > 0 {
+                audio.lowPassExtraCutoffs[0] = 30_000
+            }
         } else {
             audio.lowPassEnabled = true
             audio.lowPassOrder = lpCutoffs.count
@@ -389,7 +399,12 @@ struct AnalogCircuitModeView: View {
         if let v = hp2 { hpCutoffs.append(v) }
         
         if hpCutoffs.isEmpty {
-            audio.highPassEnabled = false
+            audio.highPassEnabled = true
+            audio.highPassOrder = 1
+            audio.highPassCutoffHz = 30
+            if audio.highPassExtraCutoffs.count > 0 {
+                audio.highPassExtraCutoffs[0] = 30
+            }
         } else {
             audio.highPassEnabled = true
             audio.highPassOrder = hpCutoffs.count
