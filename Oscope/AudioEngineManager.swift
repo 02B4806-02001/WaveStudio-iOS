@@ -5,6 +5,11 @@ import os
 final class AudioEngineManager: ObservableObject {
     // Published state for UI
     @Published private(set) var isRunning: Bool = false
+    
+    private static let filteredGainMinMultiplier: Double = 0.5
+    private static let filteredGainMaxMultiplier: Double = 100.0
+    private static let filteredGainDefaultSliderValue: Double = log(1.0 / filteredGainMinMultiplier) / log(filteredGainMaxMultiplier / filteredGainMinMultiplier)
+    private static let filteredGainSnapRange: ClosedRange<Double> = 0.9...1.1
 
     // MARK: - Debug / route visibility
 
@@ -177,7 +182,14 @@ final class AudioEngineManager: ObservableObject {
 
     @Published var filteredGainDb: Double = 0.0
     @Published var filteredGainSliderValue: Double = 0.0 {
-        didSet { filteredGainDb = Self.filteredGainDbFromSlider(filteredGainSliderValue) }
+        didSet {
+            let snappedSlider = Self.snappedFilteredGainSliderValue(filteredGainSliderValue)
+            if abs(snappedSlider - filteredGainSliderValue) > 0.000_000_1 {
+                filteredGainSliderValue = snappedSlider
+                return
+            }
+            filteredGainDb = Self.filteredGainDbFromSlider(filteredGainSliderValue)
+        }
     }
     var filteredGainMultiplier: Double {
         Self.filteredGainMultiplierFromSlider(filteredGainSliderValue)
@@ -908,20 +920,40 @@ final class AudioEngineManager: ObservableObject {
     // MARK: - Reset helpers
     func resetAmpScale() { ampScale = 1.0 }
     func resetFilteredAmpScale() { filteredAmpScale = 1.0 }
-    func resetFilteredGainDb() { filteredGainSliderValue = 0.0; filteredGainDb = 0.0 }
+    func resetFilteredGainDb() {
+        filteredGainSliderValue = Self.filteredGainDefaultSliderValue
+        filteredGainDb = 0.0
+    }
 
     // MARK: - Gain mapping
     private static func filteredGainMultiplierFromSlider(_ v: Double) -> Double {
         let x = min(max(v, 0.0), 1.0)
-        let minMultiplier = 1.0
-        let maxMultiplier = 100.0
+        let minMultiplier = filteredGainMinMultiplier
+        let maxMultiplier = filteredGainMaxMultiplier
         let minLog = log(minMultiplier)
         let maxLog = log(maxMultiplier)
-        return exp(minLog + (maxLog - minLog) * x)
+        let multiplier = exp(minLog + (maxLog - minLog) * x)
+        if filteredGainSnapRange.contains(multiplier) {
+            return 1.0
+        }
+        return multiplier
     }
 
     private static func filteredGainDbFromSlider(_ v: Double) -> Double {
         20.0 * log10(filteredGainMultiplierFromSlider(v))
+    }
+
+    private static func snappedFilteredGainSliderValue(_ value: Double) -> Double {
+        let clamped = min(max(value, 0.0), 1.0)
+        let minMultiplier = filteredGainMinMultiplier
+        let maxMultiplier = filteredGainMaxMultiplier
+        let minLog = log(minMultiplier)
+        let maxLog = log(maxMultiplier)
+        let multiplier = exp(minLog + (maxLog - minLog) * clamped)
+        if filteredGainSnapRange.contains(multiplier) {
+            return filteredGainDefaultSliderValue
+        }
+        return clamped
     }
 
     // MARK: - Header actions
@@ -1300,10 +1332,10 @@ final class AudioEngineManager: ObservableObject {
 
     static func defaultEQBands() -> [EQBand] {
         return [
-            EQBand(type: .lowShelf, frequencyHz: 50, q: 1.0, gainDb: 0.0),
-            EQBand(type: .peaking, frequencyHz: 300, q: 1.0, gainDb: 0.0),
-            EQBand(type: .peaking, frequencyHz: 1500, q: 1.0, gainDb: 0.0),
-            EQBand(type: .highShelf, frequencyHz: 6000, q: 1.0, gainDb: 0.0)
+            EQBand(type: .lowShelf, frequencyHz: 200, q: 0.3, gainDb: 0.0),
+            EQBand(type: .peaking, frequencyHz: 800, q: 0.5, gainDb: 0.0),
+            EQBand(type: .peaking, frequencyHz: 2000, q: 0.5, gainDb: 0.0),
+            EQBand(type: .highShelf, frequencyHz: 5000, q: 0.3, gainDb: 0.0)
         ]
     }
 

@@ -13,6 +13,9 @@ struct OscopeMainView: View {
     // Integer-only order steps
     private let orderSteps: [Int] = Array(1...8)
     private let showsTopDebugInfo = false
+    private let mainControlButtonStyle = OscopeFlatButtonStyle()
+    private let mainProminentControlButtonStyle = OscopeFlatButtonStyle(variant: .active)
+    private let filteredGainDisplayMinMultiplier: Double = 0.5
 
     @State private var windowMs: Double = 20
     @State private var timeSliderValue: Double = 0.0
@@ -35,8 +38,8 @@ struct OscopeMainView: View {
     @State private var lowPassOrder: Int = 1
     @State private var highPassOrder: Int = 1
 
-    @State private var lowPassCutoffHz: Double = 30000
-    @State private var highPassCutoffHz: Double = 30
+    @State private var lowPassCutoffHz: Double = 20000
+    @State private var highPassCutoffHz: Double = 50
 
     @State private var lowPassSliderValue: Double = 0.0
     @State private var highPassSliderValue: Double = 0.0
@@ -58,7 +61,6 @@ struct OscopeMainView: View {
 
     // Switch between Digital / Analog UI
     @State private var filterControlMode: FilterControlMode = .digital
-
     private enum FilterControlMode: String, CaseIterable, Identifiable {
         case digital = "数字控制"
         case analog = "模拟电路"
@@ -142,15 +144,12 @@ struct OscopeMainView: View {
             extraVals.append(Self.extraHpSliderFromHz(defaultExtraHz))
         }
         _extraHighPassSliderValues = State(initialValue: extraVals)
-
-        // Remove unused lpMinLog10/lpMaxLog10/lpCurLog10 since low-pass slider init uses lowPassSliderFromHz.
-        // (Deleted the temporary pure-log init variables.)
     }
 
     var body: some View {
         VStack(spacing: 12) {
             HStack {
-                Text("WaveStudio v0.8.3")
+                Text("WaveStudio v0.8.4")
                     .font(.title3.weight(.semibold).monospaced())
                 Spacer()
 
@@ -169,9 +168,9 @@ struct OscopeMainView: View {
 
             VStack(spacing: 4) {
                 HStack {
-                    (Text("滤波前波形 (缩放: ") +
+                    (Text("INPUT  ") +
                      Text(String(format: "%.1fx", ampScale)).font(.system(.headline, design: .monospaced)) +
-                     Text(")"))
+                     Text(""))
                         .font(.headline)
                     Spacer()
                     Text(String(format: "H %.0f", rawWaveformHeight))
@@ -226,9 +225,9 @@ struct OscopeMainView: View {
                 )
 
                 HStack {
-                    (Text("滤波后波形 (缩放: ") +
+                    (Text("OUTPUT  ") +
                      Text(String(format: "%.1fx", filteredAmpScale)).font(.system(.headline, design: .monospaced)) +
-                     Text(")"))
+                     Text(""))
                         .font(.headline)
                     Spacer()
                     Text(String(format: "H %.0f", filteredWaveformHeight))
@@ -347,7 +346,7 @@ struct OscopeMainView: View {
             audio.windowMs = windowMs
             audio.ampScale = ampScale
             audio.filteredAmpScale = filteredAmpScale
-            audio.filteredGainSliderValue = 0.0
+            audio.filteredGainSliderValue = 0.13082402064781276
 
             audio.lowPassEnabled = true
             audio.highPassEnabled = true
@@ -451,59 +450,51 @@ struct OscopeMainView: View {
 
     private var headerControls: some View {
         HStack(spacing: 10) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    Button(audio.isRunning ? "停止" : "开始") {
-                        if audio.isRunning {
-                            audio.stop()
-                        } else {
-                            audio.start()
-                        }
+            HStack(spacing: 10) {
+                Button(audio.isRunning ? "停止" : "开始") {
+                    if audio.isRunning {
+                        audio.stop()
+                    } else {
+                        audio.start()
                     }
-                    .buttonStyle(.borderedProminent)
-
-                    Button(audio.isWaveformPaused ? "继续" : "暂停") {
-                        audio.toggleWaveformPaused()
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(!audio.isRunning)
-
-                    Button(audio.isRecording ? audio.recordingDurationText : "录音") {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.9)) {
-                            showRecordingPanel.toggle()
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(!audio.isRunning)
-                    .background(
-                        GeometryReader { geo in
-                            Color.clear.preference(
-                                key: OscopeRecordButtonFrameKey.self,
-                                value: geo.frame(in: .named("oscopeMainView"))
-                            )
-                        }
-                    )
-
-                    Button(audio.isMonitoring ? "关闭" : "监听") {
-                        audio.toggleMonitoring()
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(!audio.isRunning)
-
-                    Button(audio.isTestSignalOn ? "停止测试" : "测试") {
-                        audio.toggleTestSignal()
-                    }
-                    .buttonStyle(.bordered)
                 }
-                .padding(.vertical, 2)
+                .buttonStyle(audio.isRunning ? OscopeFlatButtonStyle(variant: .danger) : mainProminentControlButtonStyle)
+
+                Button(audio.isWaveformPaused ? "继续" : "暂停") {
+                    audio.toggleWaveformPaused()
+                }
+                .buttonStyle(mainControlButtonStyle)
+                .disabled(!audio.isRunning)
+
+                Button(audio.isRecording ? audio.recordingDurationText : "录音") {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.9)) {
+                        showRecordingPanel.toggle()
+                    }
+                }
+                .buttonStyle(audio.isRecording ? OscopeFlatButtonStyle(variant: .active) : mainControlButtonStyle)
+                .disabled(!audio.isRunning)
+                .background(
+                    GeometryReader { geo in
+                        Color.clear.preference(
+                            key: OscopeRecordButtonFrameKey.self,
+                            value: geo.frame(in: .named("oscopeMainView"))
+                        )
+                    }
+                )
+
+                Button(audio.isMonitoring ? "关闭" : "监听") {
+                    audio.toggleMonitoring()
+                }
+                .buttonStyle(audio.isMonitoring ? OscopeFlatButtonStyle(variant: .active) : mainControlButtonStyle)
+                .disabled(!audio.isRunning)
             }
 
-            Spacer(minLength: 8)
+            Spacer(minLength: 12)
 
-            Button("录音列表") {
+            Button("列表") {
                 showRecordings = true
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(mainControlButtonStyle)
         }
     }
 
@@ -536,7 +527,7 @@ struct OscopeMainView: View {
                                 ampSliderValue = (curLog - minLog) / (maxLog - minLog)
                                 audio.resetAmpScale()
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(mainControlButtonStyle)
                             .controlSize(.small)
 
                             Text(String(format: "%.1fx", ampScale))
@@ -558,7 +549,7 @@ struct OscopeMainView: View {
                                 filteredAmpSliderValue = (curLog - minLog) / (maxLog - minLog)
                                 audio.resetFilteredAmpScale()
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(mainControlButtonStyle)
                             .controlSize(.small)
 
                             Text(String(format: "%.1fx", filteredAmpScale))
@@ -584,17 +575,21 @@ struct OscopeMainView: View {
     }
 
     private var filterSection: some View {
-        GroupBox("滤波器与增益设置") {
-            VStack(spacing: 12) {
-                // 1. 模式选择器
+        GroupBox(label:
+            HStack(spacing: 12) {
+                Text("滤波器与增益设置")
+                    .font(.headline)
+                Spacer(minLength: 12)
                 Picker("控制模式", selection: $filterControlMode) {
                     ForEach(FilterControlMode.allCases) { m in
                         Text(m.rawValue).tag(m)
                     }
                 }
                 .pickerStyle(.segmented)
-
-                // 2. 增益（原“滤波后增益”）
+                .frame(maxWidth: 220)
+            }
+        ) {
+            VStack(spacing: 12) {
                 HStack(spacing: 12) {
                     Text("增益")
                     Slider(value: $audio.filteredGainSliderValue, in: 0...1)
@@ -607,17 +602,14 @@ struct OscopeMainView: View {
 
                 Divider()
 
-                // 3. 滤波器控制内容
                 if filterControlMode == .analog {
                     AnalogCircuitModeView(audio: audio)
                 } else {
-                    // 数字控制区
                     VStack(alignment: .leading, spacing: 10) {
-                        // 低通（可折叠）
                         DisclosureGroup(isExpanded: $showLowPassControls) {
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack(spacing: 10) {
-                                    Text("低通")
+                                    Text("阶数")
                                         .font(.headline)
                                     Spacer(minLength: 0)
                                     Text(String(format: "%d阶", lowPassOrder))
@@ -634,10 +626,8 @@ struct OscopeMainView: View {
                                 }
 
                                 HStack {
-                                    Text("截止")
-
+                                    Text("截止频率")
                                     Spacer()
-
                                     Text(String(format: "%.0f Hz", quantizeLowPassCutoffHz(lowPassCutoffHz)))
                                         .font(.system(.body, design: .monospaced))
                                         .foregroundStyle(.secondary)
@@ -661,25 +651,25 @@ struct OscopeMainView: View {
                             HStack(spacing: 10) {
                                 Text("低通")
                                 Spacer()
-                                Text(String(format: "%.0fHz", quantizeLowPassCutoffHz(lowPassCutoffHz)))
-                                    .font(.system(.callout, design: .monospaced))
-                                    .monospacedDigit()
-                                    .foregroundStyle(.primary)
-                                Text(String(format: "%d阶", lowPassOrder))
-                                    .font(.system(.callout, design: .monospaced))
-                                    .monospacedDigit()
-                                    .foregroundStyle(.primary)
+                                if !showLowPassControls {
+                                    Text(String(format: "%.0fHz", quantizeLowPassCutoffHz(lowPassCutoffHz)))
+                                        .font(.system(.callout, design: .monospaced))
+                                        .monospacedDigit()
+                                    Text(String(format: "%d阶", lowPassOrder))
+                                        .font(.system(.callout, design: .monospaced))
+                                        .monospacedDigit()
+                                }
                             }
+                            .foregroundStyle(.primary)
                         }
 
                         Divider()
                             .padding(.vertical, 2)
 
-                        // 高通（可折叠）
                         DisclosureGroup(isExpanded: $showHighPassControls) {
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack(spacing: 10) {
-                                    Text("高通")
+                                    Text("阶数")
                                         .font(.headline)
                                     Spacer(minLength: 0)
                                     Text(String(format: "%d阶", highPassOrder))
@@ -696,10 +686,8 @@ struct OscopeMainView: View {
                                 }
 
                                 HStack {
-                                    Text("截止")
-
+                                    Text("截止频率")
                                     Spacer()
-
                                     Text(String(format: "%.0f Hz", quantizeHighPassCutoffHz(highPassCutoffHz)))
                                         .font(.system(.body, design: .monospaced))
                                         .foregroundStyle(.secondary)
@@ -719,7 +707,6 @@ struct OscopeMainView: View {
                                 .foregroundStyle(.secondary)
                                 .padding(.top, -6)
 
-                                // Additional stages sliders (if order > 1)
                                 if highPassOrder > 1 {
                                     ForEach(1..<highPassOrder, id: \.self) { stageIndex in
                                         let arrayIndex = stageIndex - 1
@@ -742,13 +729,8 @@ struct OscopeMainView: View {
                                                 set: { v in
                                                     if arrayIndex < extraHighPassSliderValues.count {
                                                         extraHighPassSliderValues[arrayIndex] = v
-                                                        // Sync to audio engine
                                                         var hz = Self.extraHpHzFromSlider(v)
-
-                                                        // Quantize using the same rule as the main high-pass filter
                                                         hz = quantizeHighPassCutoffHz(hz)
-
-                                                        // Ensure array is large enough
                                                         if arrayIndex < audio.highPassExtraCutoffs.count {
                                                             audio.highPassExtraCutoffs[arrayIndex] = hz
                                                         }
@@ -773,15 +755,16 @@ struct OscopeMainView: View {
                             HStack(spacing: 10) {
                                 Text("高通")
                                 Spacer()
-                                Text(String(format: "%.0fHz", quantizeHighPassCutoffHz(highPassCutoffHz)))
-                                    .font(.system(.callout, design: .monospaced))
-                                    .monospacedDigit()
-                                    .foregroundStyle(.primary)
-                                Text(String(format: "%d阶", highPassOrder))
-                                    .font(.system(.callout, design: .monospaced))
-                                    .monospacedDigit()
-                                    .foregroundStyle(.primary)
+                                if !showHighPassControls {
+                                    Text(String(format: "%.0fHz", quantizeHighPassCutoffHz(highPassCutoffHz)))
+                                        .font(.system(.callout, design: .monospaced))
+                                        .monospacedDigit()
+                                    Text(String(format: "%d阶", highPassOrder))
+                                        .font(.system(.callout, design: .monospaced))
+                                        .monospacedDigit()
+                                }
                             }
+                            .foregroundStyle(.primary)
                         }
                     }
                 }
@@ -796,8 +779,15 @@ struct OscopeMainView: View {
             DisclosureGroup(isExpanded: $showEQControls) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Toggle("启用 EQ", isOn: $audio.eqEnabled)
+                        Button {
+                            audio.eqEnabled.toggle()
+                        } label: {
+                            EQStatusButtonLabel(title: "启用 EQ", isOn: audio.eqEnabled)
+                        }
+                        .buttonStyle(mainControlButtonStyle)
+
                         Spacer()
+
                         Button("重置") {
                             audio.eqBands = [
                                 EQBand(type: .lowShelf, frequencyHz: 200, q: 0.3, gainDb: 0.0),
@@ -806,7 +796,7 @@ struct OscopeMainView: View {
                                 EQBand(type: .highShelf, frequencyHz: 5000, q: 0.3, gainDb: 0.0)
                             ]
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(mainControlButtonStyle)
                         .controlSize(.small)
                     }
 
@@ -953,7 +943,7 @@ struct OscopeMainView: View {
     }
 
     private func clampedFilteredGainMultiplier(_ multiplier: Double) -> Double {
-        let value = max(1.0, multiplier)
+        let value = max(filteredGainDisplayMinMultiplier, multiplier)
         let step = filteredGainDisplayStep(for: value)
         let scaled = value / step
         let snapped = roundUpOnlyWhenFracAtLeast08(scaled) * step
@@ -1131,43 +1121,21 @@ struct OscopeMainView: View {
 
         return GroupBox {
             VStack(alignment: .leading, spacing: 10) {
-                // 第 0 行：标题（左） + 三个重置按钮（右）
                 HStack(spacing: 8) {
                     Text("第 \(index + 1) 段")
                         .font(.headline)
                     Spacer()
-                    Button("重置增益") {
-                        audio.eqBands[index].gainDb = 0.0
-                        audio.eqBands = audio.eqBands
-                        audio.notifyEQDidChange()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-
-                    Button("重置Q") {
-                        audio.eqBands[index].q = 1.0
-                        audio.eqBands = audio.eqBands
-                        audio.notifyEQDidChange()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-
-                    Button("重置") {
-                        audio.eqBands[index].frequencyHz = oscopeEQ_DefaultFrequencyHz(forBand: index)
-                        audio.eqBands[index].gainDb = 0.0
-                        audio.eqBands[index].q = 1.0
-                        audio.eqBands = audio.eqBands
-                        audio.notifyEQDidChange()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
                 }
 
-                // 第 1 行：启用此段（固定左）+ 类型（固定右）
                 HStack(spacing: 8) {
-                    Toggle("启用此段", isOn: enabledBinding)
-                        .layoutPriority(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button {
+                        enabledBinding.wrappedValue.toggle()
+                    } label: {
+                        EQStatusButtonLabel(title: "启用此段", isOn: enabledBinding.wrappedValue)
+                    }
+                    .buttonStyle(mainControlButtonStyle)
+                    .layoutPriority(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
                     Picker("类型", selection: typeBinding) {
                         ForEach(EQBandType.allCases) { t in
@@ -1235,6 +1203,150 @@ struct OscopeMainView: View {
     }
 }
 
+private struct EQStatusButtonLabel: View {
+    let title: String
+    let isOn: Bool
+
+    private var outerGlowColor: Color {
+        isOn ? Color(red: 0.10, green: 0.28, blue: 0.72).opacity(0.24) : .clear
+    }
+
+    private var middleGlowColor: Color {
+        isOn ? Color(red: 0.08, green: 0.32, blue: 0.82).opacity(0.68) : Color.black.opacity(0.10)
+    }
+
+    private var coreColor: Color {
+        isOn ? Color(red: 0.34, green: 0.60, blue: 0.96) : Color.secondary.opacity(0.72)
+    }
+
+    private var highlightColor: Color {
+        isOn ? Color.white.opacity(0.96) : Color.white.opacity(0.16)
+    }
+
+    private var ringColor: Color {
+        isOn ? Color.white.opacity(0.40) : Color.primary.opacity(0.08)
+    }
+
+    private var shadowColor: Color {
+        isOn ? Color(red: 0.08, green: 0.26, blue: 0.78).opacity(0.84) : Color.black.opacity(0.10)
+    }
+
+    private var secondaryShadowColor: Color {
+        isOn ? Color(red: 0.10, green: 0.28, blue: 0.72).opacity(0.34) : .clear
+    }
+
+    private var highlightShadowColor: Color {
+        isOn ? Color.white.opacity(0.32) : .clear
+    }
+
+    private var lampView: some View {
+        ZStack {
+            Circle()
+                .fill(outerGlowColor)
+                .frame(width: 15, height: 15)
+                .blur(radius: isOn ? 3.3 : 0)
+
+            Circle()
+                .fill(middleGlowColor)
+                .frame(width: 10, height: 10)
+                .blur(radius: isOn ? 0.85 : 0)
+
+            Circle()
+                .fill(coreColor)
+                .frame(width: 8, height: 8)
+                .overlay(
+                    Circle()
+                        .fill(highlightColor)
+                        .frame(width: 3, height: 3)
+                        .offset(x: -1.4, y: -1.6)
+                )
+                .overlay(
+                    Circle()
+                        .stroke(ringColor, lineWidth: 0.45)
+                )
+                .shadow(color: shadowColor, radius: isOn ? 6.5 : 1.2, x: 0, y: 0)
+                .shadow(color: secondaryShadowColor, radius: 2.2, x: 0, y: 0)
+                .shadow(color: highlightShadowColor, radius: 1.2, x: 0, y: 0)
+        }
+        .frame(width: 15, height: 15)
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(title)
+            lampView
+        }
+    }
+}
+
+private struct OscopeFlatButtonStyle: ButtonStyle {
+    enum Variant {
+        case normal
+        case active
+        case danger
+    }
+
+    var variant: Variant = .normal
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(.body, design: .default).weight(fontWeight))
+            .padding(.horizontal, 13)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(backgroundColor(isPressed: configuration.isPressed))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(borderColor(isPressed: configuration.isPressed), lineWidth: 0.8)
+            )
+            .foregroundStyle(foregroundColor)
+            .scaleEffect(configuration.isPressed ? 0.985 : 1.0)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+
+    private var fontWeight: Font.Weight {
+        switch variant {
+        case .normal:
+            return .medium
+        case .active, .danger:
+            return .semibold
+        }
+    }
+
+    private var foregroundColor: Color {
+        switch variant {
+        case .normal:
+            return .primary
+        case .active, .danger:
+            return .white
+        }
+    }
+
+    private func backgroundColor(isPressed: Bool) -> Color {
+        switch variant {
+        case .normal:
+            return Color(uiColor: .secondarySystemFill).opacity(isPressed ? 0.95 : 0.78)
+        case .active:
+            return Color.blue.opacity(isPressed ? 0.74 : 0.84)
+        case .danger:
+            return Color.red.opacity(isPressed ? 0.76 : 0.88)
+        }
+    }
+
+    private func borderColor(isPressed: Bool) -> Color {
+        switch variant {
+        case .normal:
+            return Color.primary.opacity(isPressed ? 0.12 : 0.08)
+        case .active:
+            return Color.blue.opacity(isPressed ? 0.88 : 0.96)
+        case .danger:
+            return Color.red.opacity(isPressed ? 0.9 : 0.98)
+        }
+    }
+}
+
 private struct OscopeOrderStepButton: View {
     enum Kind { case minus, plus }
 
@@ -1246,10 +1358,10 @@ private struct OscopeOrderStepButton: View {
         Button(action: action) {
             Image(systemName: kind == .minus ? "minus" : "plus")
                 .font(.system(size: 14, weight: .semibold))
-                .frame(width: 28, height: 28)
+                .frame(width: 24, height: 20)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(OscopeFlatButtonStyle())
         .controlSize(.small)
         .disabled(disabled)
     }
@@ -1272,14 +1384,13 @@ private struct RecordingPopover: View {
                 Button(audio.isRecording ? "停止" : "开始") {
                     audio.toggleRecording()
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
+                .buttonStyle(audio.isRecording ? OscopeFlatButtonStyle(variant: .danger) : OscopeFlatButtonStyle(variant: .active))
                 .disabled(!audio.isRunning)
 
                 Button(audio.isRecordingPaused ? "继续" : "暂停") {
                     audio.toggleRecordingPause()
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(OscopeFlatButtonStyle())
                 .disabled(!audio.isRecording)
             }
         }

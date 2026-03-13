@@ -16,6 +16,10 @@ struct WaveformView: View {
     var strokeColor: Color = .accentColor
     var height: CGFloat = 100
 
+    private let cornerRadius: CGFloat = 10
+    private let waveformLineWidth: CGFloat = 1.7
+    private let gridLineCount: Int = 7
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !title.isEmpty {
@@ -27,10 +31,40 @@ struct WaveformView: View {
             GeometryReader { geo in
                 let size = geo.size
                 Canvas { context, _ in
+                    let backgroundRect = CGRect(origin: .zero, size: size)
+                    context.fill(
+                        Path(roundedRect: backgroundRect, cornerRadius: cornerRadius),
+                        with: .color(Color.secondary.opacity(0.10))
+                    )
+
+                    if gridLineCount > 1 {
+                        let gridSpacing = size.height / CGFloat(gridLineCount - 1)
+                        var gridPath = Path()
+                        for index in 0..<gridLineCount {
+                            let y = CGFloat(index) * gridSpacing
+                            gridPath.move(to: CGPoint(x: 0, y: y))
+                            gridPath.addLine(to: CGPoint(x: size.width, y: y))
+                        }
+                        context.stroke(
+                            gridPath,
+                            with: .color(Color.primary.opacity(0.07)),
+                            style: StrokeStyle(lineWidth: 0.45, lineCap: .round)
+                        )
+                    }
+
+                    let midY = size.height / 2
+                    var centerLine = Path()
+                    centerLine.move(to: CGPoint(x: 0, y: midY))
+                    centerLine.addLine(to: CGPoint(x: size.width, y: midY))
+                    context.stroke(
+                        centerLine,
+                        with: .color(Color.primary.opacity(0.14)),
+                        style: StrokeStyle(lineWidth: 0.7, lineCap: .round)
+                    )
+
                     guard envelope.count >= 2 else { return }
 
                     let pairs = envelope.count / 2
-                    let midY = size.height / 2
                     let xStep = pairs > 1 ? (size.width / CGFloat(pairs - 1)) : 0
                     let gain = pow(10.0, gainDb / 20.0)
 
@@ -46,10 +80,9 @@ struct WaveformView: View {
                         }
                     }
 
-                    context.stroke(path, with: .color(strokeColor), lineWidth: 1.2)
+                    context.stroke(path, with: .color(strokeColor), lineWidth: waveformLineWidth)
                 }
-                .background(Color.secondary.opacity(0.12))
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             }
             .frame(height: height)
         }
