@@ -7,8 +7,13 @@
 
 import SwiftUI
 import AVFoundation
+import UIKit
 
 class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        OrientationLock.shared.currentMask
+    }
+
     func applicationDidEnterBackground(_ application: UIApplication) {
         // 保证后台录音/监听
         let session = AVAudioSession.sharedInstance()

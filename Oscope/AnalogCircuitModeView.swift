@@ -40,7 +40,12 @@ struct AnalogCircuitModeView: View {
             HStack(alignment: .top, spacing: 0) {
                 // Low Pass Group
                 VStack(spacing: 10) {
-                    Text("低通等效: \(formatHz(equivalentLPHz))")
+                    HStack(spacing: 0) {
+                        Text("低通等效: ")
+                        SmoothedValueText(equivalentLPHz) { value in
+                            formatHz(value)
+                        }
+                    }
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     
@@ -52,7 +57,9 @@ struct AnalogCircuitModeView: View {
                             Text("1nF")
                                 .font(.caption2)
                             if knob1Enabled {
-                                Text(formatHz(calculateHz(knob1Pos, C1)))
+                                SmoothedValueText(calculateHz(knob1Pos, C1)) { value in
+                                    formatHz(value)
+                                }
                                     .font(.system(size: 10, design: .monospaced))
                                     .foregroundStyle(.secondary)
                             } else {
@@ -69,7 +76,9 @@ struct AnalogCircuitModeView: View {
                             Text("470pF")
                                 .font(.caption2)
                             if knob2Enabled {
-                                Text(formatHz(calculateHz(knob2Pos, C2)))
+                                SmoothedValueText(calculateHz(knob2Pos, C2)) { value in
+                                    formatHz(value)
+                                }
                                     .font(.system(size: 10, design: .monospaced))
                                     .foregroundStyle(.secondary)
                             } else {
@@ -87,7 +96,12 @@ struct AnalogCircuitModeView: View {
                 
                 // High Pass Group
                 VStack(spacing: 10) {
-                    Text("高通等效: \(formatHz(equivalentHPHz))")
+                    HStack(spacing: 0) {
+                        Text("高通等效: ")
+                        SmoothedValueText(equivalentHPHz) { value in
+                            formatHz(value)
+                        }
+                    }
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         
@@ -99,7 +113,9 @@ struct AnalogCircuitModeView: View {
                             Text("33nF")
                                 .font(.caption2)
                             if knob3Enabled {
-                                Text(formatHz(calculateHz(knob3Pos, C3)))
+                                SmoothedValueText(calculateHz(knob3Pos, C3)) { value in
+                                    formatHz(value)
+                                }
                                     .font(.system(size: 10, design: .monospaced))
                                     .foregroundStyle(.secondary)
                             } else {
@@ -116,7 +132,9 @@ struct AnalogCircuitModeView: View {
                             Text("4.7nF")
                                 .font(.caption2)
                             if knob4Enabled {
-                                Text(formatHz(calculateHz(knob4Pos, C4)))
+                                SmoothedValueText(calculateHz(knob4Pos, C4)) { value in
+                                    formatHz(value)
+                                }
                                     .font(.system(size: 10, design: .monospaced))
                                     .foregroundStyle(.secondary)
                             } else {

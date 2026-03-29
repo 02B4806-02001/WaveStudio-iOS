@@ -15,8 +15,11 @@ struct WaveformView: View {
     var gainDb: Double = 0.0
     var strokeColor: Color = .accentColor
     var height: CGFloat = 100
+    var backgroundColor: Color = Color.secondary.opacity(0.10)
+    var gridColor: Color = Color.primary.opacity(0.07)
+    var centerLineColor: Color = Color.primary.opacity(0.14)
+    var cornerRadius: CGFloat = 10
 
-    private let cornerRadius: CGFloat = 10
     private let waveformLineWidth: CGFloat = 1.7
     private let gridLineCount: Int = 7
 
@@ -34,7 +37,7 @@ struct WaveformView: View {
                     let backgroundRect = CGRect(origin: .zero, size: size)
                     context.fill(
                         Path(roundedRect: backgroundRect, cornerRadius: cornerRadius),
-                        with: .color(Color.secondary.opacity(0.10))
+                        with: .color(backgroundColor)
                     )
 
                     if gridLineCount > 1 {
@@ -47,7 +50,7 @@ struct WaveformView: View {
                         }
                         context.stroke(
                             gridPath,
-                            with: .color(Color.primary.opacity(0.07)),
+                            with: .color(gridColor),
                             style: StrokeStyle(lineWidth: 0.45, lineCap: .round)
                         )
                     }
@@ -58,7 +61,7 @@ struct WaveformView: View {
                     centerLine.addLine(to: CGPoint(x: size.width, y: midY))
                     context.stroke(
                         centerLine,
-                        with: .color(Color.primary.opacity(0.14)),
+                        with: .color(centerLineColor),
                         style: StrokeStyle(lineWidth: 0.7, lineCap: .round)
                     )
 

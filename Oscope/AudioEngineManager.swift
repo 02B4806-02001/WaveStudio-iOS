@@ -40,7 +40,7 @@ final class AudioEngineManager: ObservableObject {
 
     // MARK: - EQ parameters (wired into DSP)
 
-    @Published var eqEnabled: Bool = false { didSet { scheduleEQUpdate(resetState: true) } }
+    @Published var eqEnabled: Bool = true { didSet { scheduleEQUpdate(resetState: true) } }
     @Published var eqBands: [EQBand] = AudioEngineManager.defaultEQBands() { didSet { scheduleEQUpdate(resetState: false) } }
 
     // MARK: - EQ pending + smoothing
@@ -87,20 +87,51 @@ final class AudioEngineManager: ObservableObject {
     private func rebuildEQResponseAsync() {
         ringQueue.async { [weak self] in
             guard let self else { return }
-            let sr = max(self.sampleRate, 8_000)
-            let freqs = Self.defaultEQResponseFrequencies()
-            let mags: [Double]
-            if self.eqEnabled {
-                let tmp = ParametricEQ(sampleRate: sr, bands: self.eqBands)
-                mags = tmp.magnitudeResponse(frequenciesHz: freqs)
-            } else {
-                mags = Array(repeating: 1.0, count: freqs.count)
-            }
+            let (freqs, mags) = self.buildEQResponseSnapshot(sampleRate: max(self.sampleRate, 8_000))
             DispatchQueue.main.async {
                 self.eqResponseFrequenciesHz = freqs
                 self.eqResponseMagnitudes = mags
             }
         }
+    }
+
+    private func buildEQResponseSnapshot(sampleRate: Double) -> ([Double], [Double]) {
+        let sr = max(sampleRate, 8_000)
+        let freqs = Self.defaultEQResponseFrequencies()
+        let mags: [Double]
+        if eqEnabled {
+            let tmp = ParametricEQ(sampleRate: sr, bands: eqBands)
+            mags = tmp.magnitudeResponse(frequenciesHz: freqs)
+        } else {
+            mags = Array(repeating: 1.0, count: freqs.count)
+        }
+        return (freqs, mags)
+    }
+
+    private func rebuildEQResponseImmediately(sampleRate: Double? = nil) {
+        let (freqs, mags) = buildEQResponseSnapshot(sampleRate: sampleRate ?? self.sampleRate)
+        eqResponseFrequenciesHz = freqs
+        eqResponseMagnitudes = mags
+    }
+
+    private func prepareInitialEQDSPState(sampleRate: Double) {
+        guard eqEnabled else {
+            eq = nil
+            eqRamp.reset()
+            return
+        }
+
+        let sr = max(sampleRate, 8_000)
+        os_unfair_lock_lock(&eqParamLock)
+        pendingEQBands = eqBands
+        pendingEQDirty = false
+        pendingEQResetState = false
+        os_unfair_lock_unlock(&eqParamLock)
+
+        os_unfair_lock_lock(&dspLock)
+        eq = ParametricEQ(sampleRate: sr, bands: eqBands)
+        eqRamp.reset()
+        os_unfair_lock_unlock(&dspLock)
     }
 
     // MARK: - EQ-linked Low-pass (auto smoothing)
@@ -428,6 +459,8 @@ final class AudioEngineManager: ObservableObject {
 
     init() {
         recordQueue.setSpecific(key: Self.recordQueueKey, value: ())
+        rebuildEQResponseImmediately(sampleRate: sampleRate)
+        prepareInitialEQDSPState(sampleRate: sampleRate)
     }
 
     deinit {
@@ -485,6 +518,8 @@ final class AudioEngineManager: ObservableObject {
 
         // Rebuild filter/EQ now that sampleRate is known
         updateFilterParams()
+        prepareInitialEQDSPState(sampleRate: sampleRate)
+        rebuildEQResponseImmediately(sampleRate: sampleRate)
         scheduleEQUpdate(resetState: true)
 
         if rawRing.isEmpty {
@@ -795,9 +830,23 @@ final class AudioEngineManager: ObservableObject {
         let (rawSamples, filSamples, recordingMeterSamples): ([Float], [Float], [Float]) = {
             os_unfair_lock_lock(&ringLock)
             defer { os_unfair_lock_unlock(&ringLock) }
+            let rawWindow = snapshotWindowForDisplay(
+                from: rawRing,
+                writeIndex: rawWriteIndex,
+                needed: needed,
+                triggerState: &rawTriggerState,
+                applyTrigger: false
+            )
+            let filteredWindow = snapshotWindowForDisplay(
+                from: filteredRing,
+                writeIndex: filteredWriteIndex,
+                needed: needed,
+                triggerState: &filteredTriggerState,
+                applyTrigger: true
+            )
             return (
-                snapshotLatest(from: rawRing, writeIndex: rawWriteIndex, needed: needed),
-                snapshotLatest(from: filteredRing, writeIndex: filteredWriteIndex, needed: needed),
+                rawWindow,
+                filteredWindow,
                 snapshotLatest(from: filteredRing, writeIndex: filteredWriteIndex, needed: recordingMeterNeeded)
             )
         }()
@@ -823,6 +872,22 @@ final class AudioEngineManager: ObservableObject {
             self.recordingMeterWaveform = recordingMeter
             self.recordingDurationSeconds = recordingDuration
         }
+    }
+
+    private func shiftedWindow(samples: [Float], crossingIndex: Int, preferredAnchor: Int) -> [Float] {
+        guard !samples.isEmpty else { return samples }
+        let delta = crossingIndex - preferredAnchor
+        if delta == 0 { return samples }
+
+        let count = samples.count
+        let offset = ((delta % count) + count) % count
+        if offset == 0 { return samples }
+
+        var aligned = [Float](repeating: 0, count: count)
+        for i in 0..<count {
+            aligned[i] = samples[(i + offset) % count]
+        }
+        return aligned
     }
 
     var recordingDurationText: String {
@@ -1867,5 +1932,173 @@ final class AudioEngineManager: ObservableObject {
         if cutoffRamp.remainingFrames <= 0 {
             cutoffRamp.reset()
         }
+    }
+
+    // MARK: - Trigger state
+
+    enum TriggerDirection: String, CaseIterable, Identifiable {
+        case rising = "上升沿"
+        case falling = "下降沿"
+
+        var id: Self { self }
+    }
+
+    private let triggerFixedThreshold: Float = 0.02
+    private let triggerSmoothingCutoffHz: Double = 600.0
+
+    @Published var triggerEnabled: Bool = false
+    @Published var triggerThreshold: Float = 0.02
+    @Published var triggerDirection: TriggerDirection = .rising
+    @Published var triggerHoldoffMs: Double = 1.0
+
+    private struct TriggerLockState {
+        var lastTriggerSampleIndex: Int?
+        var smoothedPreviousSample: Float = 0
+        mutating func reset() {
+            lastTriggerSampleIndex = nil
+            smoothedPreviousSample = 0
+        }
+    }
+
+    private var rawTriggerState = TriggerLockState()
+    private var filteredTriggerState = TriggerLockState()
+
+    func resetTrigger() {
+        os_unfair_lock_lock(&ringLock)
+        rawTriggerState.reset()
+        filteredTriggerState.reset()
+        os_unfair_lock_unlock(&ringLock)
+    }
+
+    private var triggerHoldoffSamples: Int {
+        max(Int((max(triggerHoldoffMs, 0) / 1000.0) * sampleRate), 1)
+    }
+
+    private func snapshotWindowForDisplay(
+        from ring: [Float],
+        writeIndex: Int,
+        needed: Int,
+        triggerState: inout TriggerLockState,
+        applyTrigger: Bool
+    ) -> [Float] {
+        guard triggerEnabled, applyTrigger else {
+            triggerState.reset()
+            return snapshotLatest(from: ring, writeIndex: writeIndex, needed: needed)
+        }
+
+        let searchCount = min(needed * 2, ring.count)
+        let searchWindow = snapshotLatest(from: ring, writeIndex: writeIndex, needed: searchCount)
+        let searchWindowStartSampleIndex = max(writeIndex - searchCount, 0)
+
+        guard let (aligned, _) = alignTriggeredWindow(
+            samples: searchWindow,
+            needed: needed,
+            searchWindowStartSampleIndex: searchWindowStartSampleIndex,
+            holdoffSamples: triggerHoldoffSamples,
+            triggerState: &triggerState
+        ) else {
+            return snapshotLatest(from: ring, writeIndex: writeIndex, needed: needed)
+        }
+        return aligned
+    }
+
+    private func alignTriggeredWindow(
+        samples: [Float],
+        needed: Int,
+        searchWindowStartSampleIndex: Int,
+        holdoffSamples: Int,
+        triggerState: inout TriggerLockState
+    ) -> ([Float], Int?)? {
+        guard samples.count >= needed, samples.count >= 3 else { return nil }
+        let threshold = triggerFixedThreshold
+        let preferredAnchor = max(1, min(needed / 5, needed - 2))
+        let minimumSpacing = max(holdoffSamples, 1)
+
+        let smoothed = stronglyLowPassTriggerSamples(samples, previousSample: 0)
+
+        var crossings: [Int] = []
+        for i in 1..<smoothed.count {
+            if smoothed[i - 1] < threshold, smoothed[i] >= threshold {
+                crossings.append(i)
+            }
+        }
+
+        guard !crossings.isEmpty else { return nil }
+
+        let maxStart = samples.count - needed
+        let validCrossings = crossings.filter { c in
+            let s = c - preferredAnchor
+            return s >= 0 && s <= maxStart
+        }
+        guard !validCrossings.isEmpty else { return nil }
+
+        let sortedCrossings = validCrossings.sorted()
+        var acceptedCrossings: [Int] = []
+        var lastAcceptedGlobalIndex = triggerState.lastTriggerSampleIndex
+        for crossing in sortedCrossings {
+            let globalIndex = searchWindowStartSampleIndex + crossing
+            if let lastAcceptedGlobalIndex, globalIndex - lastAcceptedGlobalIndex < minimumSpacing {
+                continue
+            }
+            acceptedCrossings.append(crossing)
+            lastAcceptedGlobalIndex = globalIndex
+        }
+
+        let chosenCrossing = acceptedCrossings.last ?? sortedCrossings.last!
+        let globalChosenIndex = searchWindowStartSampleIndex + chosenCrossing
+        triggerState.lastTriggerSampleIndex = globalChosenIndex
+        return extractLinearWindow(samples: samples, crossingIndex: chosenCrossing, preferredAnchor: preferredAnchor, needed: needed)
+    }
+
+    private func extractLinearWindow(samples: [Float], crossingIndex: Int, preferredAnchor: Int, needed: Int) -> ([Float], Int) {
+        var start = crossingIndex - preferredAnchor
+        if start < 0 { start = 0 }
+        if start + needed > samples.count {
+            start = samples.count - needed
+        }
+        return (Array(samples[start..<(start + needed)]), crossingIndex - start)
+    }
+
+    private func stronglyLowPassTriggerSamples(_ samples: [Float], previousSample: Float) -> [Float] {
+        guard !samples.isEmpty else { return [] }
+        let sr = max(sampleRate, 8_000)
+        let cutoff = min(triggerSmoothingCutoffHz, sr * 0.25)
+        let dt = 1.0 / sr
+        let rc = 1.0 / (2.0 * Double.pi * max(cutoff, 1.0))
+        let alpha = Float(dt / (rc + dt))
+        var last = previousSample
+        return samples.map { sample in
+            last += alpha * (sample - last)
+            return last
+        }
+    }
+
+    static func alignedTriggerWindow(
+        samples: [Float],
+        enabled: Bool,
+        threshold: Float,
+        direction: TriggerDirection,
+        holdoffSamples: Int,
+        previousTriggerIndex: Int? = nil
+    ) -> ([Float], Int?) {
+        guard enabled else { return (samples, previousTriggerIndex) }
+        let manager = AudioEngineManager()
+        manager.triggerEnabled = enabled
+        manager.triggerHoldoffMs = Double(holdoffSamples)
+        manager.sampleRate = 1000
+        var state = TriggerLockState(lastTriggerSampleIndex: previousTriggerIndex)
+        let needed = max(samples.count / 2, 1)
+        let result = manager.alignTriggeredWindow(
+            samples: samples,
+            needed: needed,
+            searchWindowStartSampleIndex: 0,
+            holdoffSamples: max(holdoffSamples, 1),
+            triggerState: &state
+        )
+
+        if let (aligned, idx) = result {
+            return (aligned, idx)
+        }
+        return (Array(samples.prefix(needed)), previousTriggerIndex)
     }
 }

@@ -339,10 +339,16 @@ struct RecordingListView: View {
     }
 
     static func makePrefix(fromExistingName name: String) -> String? {
-        // Regex: ^((?:\d{5}|\d{3}|FS\d{3}))\s+(.+?)[-－](.+)$
-        // Supports train numbers like 05063, 113, FS021.
-        // -> prefix = "{trainNo} {destination}-"
-        let pattern = "^((?:\\d{5}|\\d{3}|FS\\d{3}))\\s+(.+?)[-－](.+)$"
+        // Regex: ^(\S(?:.*?\S)?)\s+([^-\s]+?)[-－](.+)$
+        // Matches strings like "xxxxx aaa-bbb", "05063 大屯路东-惠北", "FS021 朱辛庄-生命科学园", or even "Train 123 A-B"
+        // But not "录音 81", "113朱辛庄-生命科学园", "05038 立水桥"
+        // It requires:
+        // 1. the identifier group (\S(?:.*?\S)?)
+        // 2. at least one space \s+
+        // 3. origin group ([^-\s]+?)
+        // 4. dash [-－]
+        // 5. destination group (.+)
+        let pattern = "^(\\S(?:.*?\\S)?)\\s+([^-\\s]+?)[-－](.+)$"
         guard let re = try? NSRegularExpression(pattern: pattern) else { return nil }
         let ns = name as NSString
         let range = NSRange(location: 0, length: ns.length)
@@ -352,6 +358,10 @@ struct RecordingListView: View {
         let destinationRaw = ns.substring(with: m.range(at: 3))
         let destination = destinationRaw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trainNo.isEmpty, !destination.isEmpty else { return nil }
+        
+        // Exclude system default generated names like "录音 x" from matching
+        if trainNo == "录音" { return nil }
+        
         return "\(trainNo) \(destination)-"
     }
 }

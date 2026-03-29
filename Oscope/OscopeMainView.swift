@@ -58,6 +58,7 @@ struct OscopeMainView: View {
     @State private var filteredSampleConsumerID: UUID?
     @State private var videoPermissionDeniedAlert = false
     @State private var isClosingVideoRecorder = false
+    @State private var showFullscreenWaveform: Bool = false
 
     // Switch between Digital / Analog UI
     @State private var filterControlMode: FilterControlMode = .digital
@@ -76,6 +77,7 @@ struct OscopeMainView: View {
 
     // 新增：波形显示设置展开状态
     @State private var showWaveformControls: Bool = false
+    @State private var triggerEnabled: Bool = false
 
     // Waveform Gesture State
     @State private var dragStartTimeSlider: Double?
@@ -149,13 +151,26 @@ struct OscopeMainView: View {
     var body: some View {
         VStack(spacing: 12) {
             HStack {
-                Text("WaveStudio v0.8.4")
+                Text("WaveStudio v0.9.0")
                     .font(.title3.weight(.semibold).monospaced())
                 Spacer()
 
-                AudioRoutePicker()
+                HStack(spacing: 10) {
+                    Button {
+                        showFullscreenWaveform = true
+                    } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 16, weight: .semibold))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.primary)
                     .frame(width: 28, height: 28)
-                    .accessibilityLabel("选择输出设备")
+                    .accessibilityLabel("全屏模式")
+
+                    AudioRoutePicker()
+                        .frame(width: 28, height: 28)
+                        .accessibilityLabel("选择输出设备")
+                }
             }
 
             if showsTopDebugInfo && !audio.audioRouteDebugText.isEmpty {
@@ -342,11 +357,27 @@ struct OscopeMainView: View {
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
+        .fullScreenCover(isPresented: $showFullscreenWaveform) {
+            FullscreenWaveformView(
+                audio: audio,
+                isPresented: $showFullscreenWaveform,
+                windowMs: $windowMs,
+                timeSliderValue: $timeSliderValue,
+                filteredAmpScale: $filteredAmpScale,
+                filteredAmpSliderValue: $filteredAmpSliderValue,
+                minWindowMs: minWindowMs,
+                maxWindowMs: maxWindowMs,
+                minFilteredAmpScale: minFilteredAmpScale,
+                maxFilteredAmpScale: maxFilteredAmpScale,
+                quantizeScale: quantizeScale
+            )
+        }
         .onAppear {
             audio.windowMs = windowMs
             audio.ampScale = ampScale
             audio.filteredAmpScale = filteredAmpScale
             audio.filteredGainSliderValue = 0.13082402064781276
+            audio.triggerEnabled = triggerEnabled
 
             audio.lowPassEnabled = true
             audio.highPassEnabled = true
@@ -414,6 +445,12 @@ struct OscopeMainView: View {
                 syncFromAudioEngine()
             }
         }
+        .onChange(of: triggerEnabled) { _, newValue in
+            audio.triggerEnabled = newValue
+            if !newValue {
+                audio.resetTrigger()
+            }
+        }
     }
 
     private var activeFilterColor: Color { .blue }
@@ -466,9 +503,16 @@ struct OscopeMainView: View {
                 .buttonStyle(mainControlButtonStyle)
                 .disabled(!audio.isRunning)
 
-                Button(audio.isRecording ? audio.recordingDurationText : "录音") {
+                Button {
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.9)) {
                         showRecordingPanel.toggle()
+                    }
+                } label: {
+                    if audio.isRecording {
+                        Text(audio.recordingDurationText)
+                            .font(.system(.body, design: .monospaced).weight(.semibold))
+                    } else {
+                        Text("录音")
                     }
                 }
                 .buttonStyle(audio.isRecording ? OscopeFlatButtonStyle(variant: .active) : mainControlButtonStyle)
@@ -508,11 +552,25 @@ struct OscopeMainView: View {
                         HStack {
                             Text("时间窗口")
                             Spacer()
-                            Text(String(format: "%.0f ms", windowMs))
+                            SmoothedValueText(windowMs) { value in
+                                String(format: "%.0f ms", value)
+                            }
                                 .font(.system(.body, design: .monospaced))
                                 .foregroundStyle(.secondary)
                         }
                         Slider(value: $timeSliderValue, in: 0...1)
+                    }
+
+                    HStack {
+                        Text("Trigger")
+                        Spacer()
+                        Button {
+                            triggerEnabled.toggle()
+                        } label: {
+                            EQStatusButtonLabel(title: triggerEnabled ? "已开启" : "已关闭", isOn: triggerEnabled)
+                        }
+                        .buttonStyle(mainControlButtonStyle)
+                        .controlSize(.small)
                     }
 
                     VStack(alignment: .leading, spacing: 6) {
@@ -530,7 +588,9 @@ struct OscopeMainView: View {
                             .buttonStyle(mainControlButtonStyle)
                             .controlSize(.small)
 
-                            Text(String(format: "%.1fx", ampScale))
+                            SmoothedValueText(ampScale) { value in
+                                String(format: "%.1fx", value)
+                            }
                                 .font(.system(.body, design: .monospaced))
                                 .foregroundStyle(.secondary)
                         }
@@ -552,7 +612,9 @@ struct OscopeMainView: View {
                             .buttonStyle(mainControlButtonStyle)
                             .controlSize(.small)
 
-                            Text(String(format: "%.1fx", filteredAmpScale))
+                            SmoothedValueText(filteredAmpScale) { value in
+                                String(format: "%.1fx", value)
+                            }
                                 .font(.system(.body, design: .monospaced))
                                 .foregroundStyle(.secondary)
                         }
@@ -565,7 +627,9 @@ struct OscopeMainView: View {
                         .font(.headline)
                     Spacer()
                     if !showWaveformControls {
-                        Text(String(format: "%.0f ms", windowMs))
+                        SmoothedValueText(windowMs) { value in
+                            String(format: "%.0f ms", value)
+                        }
                             .font(.system(.body, design: .monospaced))
                             .foregroundStyle(.primary)
                     }
@@ -594,7 +658,9 @@ struct OscopeMainView: View {
                     Text("增益")
                     Slider(value: $audio.filteredGainSliderValue, in: 0...1)
                     let multiplier = audio.filteredGainMultiplier
-                    Text(formattedFilteredGainMultiplier(multiplier))
+                    SmoothedValueText(multiplier) { value in
+                        formattedFilteredGainMultiplier(value)
+                    }
                         .font(.system(.body, design: .monospaced))
                         .foregroundStyle(.secondary)
                         .frame(minWidth: 48, alignment: .trailing)
@@ -612,7 +678,9 @@ struct OscopeMainView: View {
                                     Text("阶数")
                                         .font(.headline)
                                     Spacer(minLength: 0)
-                                    Text(String(format: "%d阶", lowPassOrder))
+                                    SmoothedValueText(Double(lowPassOrder)) { value in
+                                        String(format: "%d阶", Int(value.rounded()))
+                                    }
                                         .font(.system(.body, design: .monospaced))
                                         .frame(minWidth: 64, alignment: .trailing)
                                     HStack(spacing: 4) {
@@ -628,7 +696,9 @@ struct OscopeMainView: View {
                                 HStack {
                                     Text("截止频率")
                                     Spacer()
-                                    Text(String(format: "%.0f Hz", quantizeLowPassCutoffHz(lowPassCutoffHz)))
+                                    SmoothedValueText(lowPassCutoffHz) { value in
+                                        String(format: "%.0f Hz", quantizeLowPassCutoffHz(value))
+                                    }
                                         .font(.system(.body, design: .monospaced))
                                         .foregroundStyle(.secondary)
                                 }
@@ -652,10 +722,14 @@ struct OscopeMainView: View {
                                 Text("低通")
                                 Spacer()
                                 if !showLowPassControls {
-                                    Text(String(format: "%.0fHz", quantizeLowPassCutoffHz(lowPassCutoffHz)))
+                                    SmoothedValueText(lowPassCutoffHz) { value in
+                                        String(format: "%.0fHz", quantizeLowPassCutoffHz(value))
+                                    }
                                         .font(.system(.callout, design: .monospaced))
                                         .monospacedDigit()
-                                    Text(String(format: "%d阶", lowPassOrder))
+                                    SmoothedValueText(Double(lowPassOrder)) { value in
+                                        String(format: "%d阶", Int(value.rounded()))
+                                    }
                                         .font(.system(.callout, design: .monospaced))
                                         .monospacedDigit()
                                 }
@@ -672,7 +746,9 @@ struct OscopeMainView: View {
                                     Text("阶数")
                                         .font(.headline)
                                     Spacer(minLength: 0)
-                                    Text(String(format: "%d阶", highPassOrder))
+                                    SmoothedValueText(Double(highPassOrder)) { value in
+                                        String(format: "%d阶", Int(value.rounded()))
+                                    }
                                         .font(.system(.body, design: .monospaced))
                                         .frame(minWidth: 64, alignment: .trailing)
                                     HStack(spacing: 4) {
@@ -688,7 +764,9 @@ struct OscopeMainView: View {
                                 HStack {
                                     Text("截止频率")
                                     Spacer()
-                                    Text(String(format: "%.0f Hz", quantizeHighPassCutoffHz(highPassCutoffHz)))
+                                    SmoothedValueText(highPassCutoffHz) { value in
+                                        String(format: "%.0f Hz", quantizeHighPassCutoffHz(value))
+                                    }
                                         .font(.system(.body, design: .monospaced))
                                         .foregroundStyle(.secondary)
                                 }
@@ -715,7 +793,9 @@ struct OscopeMainView: View {
                                                 Text("第 \(stageIndex + 1) 级截止")
                                                 Spacer()
                                                 if arrayIndex < audio.highPassExtraCutoffs.count {
-                                                    Text(String(format: "%.0f Hz", audio.highPassExtraCutoffs[arrayIndex]))
+                                                    SmoothedValueText(audio.highPassExtraCutoffs[arrayIndex]) { value in
+                                                        String(format: "%.0f Hz", value)
+                                                    }
                                                         .font(.system(.body, design: .monospaced))
                                                         .foregroundStyle(.secondary)
                                                 }
@@ -756,10 +836,14 @@ struct OscopeMainView: View {
                                 Text("高通")
                                 Spacer()
                                 if !showHighPassControls {
-                                    Text(String(format: "%.0fHz", quantizeHighPassCutoffHz(highPassCutoffHz)))
+                                    SmoothedValueText(highPassCutoffHz) { value in
+                                        String(format: "%.0fHz", quantizeHighPassCutoffHz(value))
+                                    }
                                         .font(.system(.callout, design: .monospaced))
                                         .monospacedDigit()
-                                    Text(String(format: "%d阶", highPassOrder))
+                                    SmoothedValueText(Double(highPassOrder)) { value in
+                                        String(format: "%d阶", Int(value.rounded()))
+                                    }
                                         .font(.system(.callout, design: .monospaced))
                                         .monospacedDigit()
                                 }
@@ -808,7 +892,6 @@ struct OscopeMainView: View {
                     )
                     .opacity(audio.eqEnabled ? 1.0 : 0.55)
 
-                    // ✅ 只保留新版（选择段 + 编辑选中段），旧版 ForEach 每段一块的 UI 已移除。
                     GroupBox("编辑选中段") {
                         VStack(alignment: .leading, spacing: 10) {
                             Picker("选择段", selection: $selectedEQBandIndex) {
@@ -871,7 +954,6 @@ struct OscopeMainView: View {
 
     // MARK: - Quantization helpers
 
-    /// 七舍八入：小数部分 >= 0.8 才进位，否则舍去。
     private func roundUpOnlyWhenFracAtLeast08(_ x: Double) -> Double {
         let f = floor(x)
         let frac = x - f
@@ -881,7 +963,6 @@ struct OscopeMainView: View {
     // MARK: - Scale quantization / steps
 
     private func scaleStep(for value: Double) -> Double {
-        // 规则：0.3-2倍：0.01；2-3倍：0.02；3-5倍：0.05；5倍以上：0.10
         if value < 1.0 { return 0.05 }
         if value < 2.0 { return 0.10 }
         if value < 5.0 { return 0.20 }
@@ -890,29 +971,18 @@ struct OscopeMainView: View {
     }
 
     private func quantizeScale(_ value: Double) -> Double {
-        // Clamp first
         let v = min(max(value, minAmpScale), maxAmpScale)
-
-        // Allow hitting the hard upper bound exactly.
         if v >= maxAmpScale { return maxAmpScale }
-
         let step = scaleStep(for: v)
         let scaled = v / step
         let qSteps = roundUpOnlyWhenFracAtLeast08(scaled)
         let q = qSteps * step
-        // 始终显示两位小数
         return (q * 100).rounded() / 100
     }
 
     // MARK: - EQ Q display quantization
 
     private func qStep(for q: Double) -> Double {
-        // 显示规则：
-        // <1      -> 0.01
-        // 1–1.5   -> 0.02
-        // 1.5–2   -> 0.05
-        // 2–3     -> 0.10
-        // >=3     -> 0.20
         if q < 1.0 { return 0.01 }
         if q < 1.5 { return 0.02 }
         if q < 2.0 { return 0.05 }
@@ -921,13 +991,11 @@ struct OscopeMainView: View {
     }
 
     private func quantizeQForDisplay(_ q: Double) -> Double {
-        // 只用于显示，不改变实际滤波参数（实际仍用连续 q）
         let qq = max(0.0, q)
         let step = qStep(for: qq)
         let scaled = qq / step
         let qSteps = roundUpOnlyWhenFracAtLeast08(scaled)
         let out = qSteps * step
-        // 避免浮点显示噪声：固定到 2 位小数即可满足最小步进 0.01
         return (out * 100).rounded() / 100
     }
 
@@ -957,26 +1025,17 @@ struct OscopeMainView: View {
     }
 
     private func lowPassWarp(_ t: Double) -> Double {
-        // Log-domain travel re-allocation.
-        // - Midpoint shifted upward (less travel spent on 2k–6k)
-        // - 10k–30k gets finer control
         let s = min(max(t, 0.0), 1.0)
         if s <= 0 { return 0 }
         if s >= 1 { return 1 }
-
-        // Base curve: u = s^gamma (gamma < 1 pushes midpoint up)
         let gamma = 0.55
         var u = pow(s, gamma)
-
-        // Extra high-end fine control: gently slow down u near the top.
         func smoothstep01(_ x: Double) -> Double {
             let x = min(max(x, 0.0), 1.0)
             return x * x * (3.0 - 2.0 * x)
         }
-
         let top = smoothstep01((u - 0.65) / 0.35)
         u = u - 0.22 * top * u * (1.0 - u)
-
         return min(max(u, 0.0), 1.0)
     }
 
@@ -1014,12 +1073,10 @@ struct OscopeMainView: View {
         return min(max((log10(hz) - minLog10) / (maxLog10 - minLog10), 0.0), 1.0)
     }
 
-    /// Inverse of lowPassWarp via binary search.
     private func lowPassUnwarp(_ u: Double) -> Double {
         let u = min(max(u, 0.0), 1.0)
         if u <= 0 { return 0 }
         if u >= 1 { return 1 }
-
         var lo = 0.0
         var hi = 1.0
         for _ in 0..<30 {
@@ -1037,10 +1094,6 @@ struct OscopeMainView: View {
     // MARK: - Cutoff quantization (七舍八入)
 
     private func quantizeLowPassCutoffHz(_ hz: Double) -> Double {
-        // Low-pass cutoff display/parameter rule:
-        // - always integer
-        // - variable precision
-        // - 七舍八入 (fractional part >= 0.8 rounds up)
         let clamped = min(max(hz, minLowPassCutoff), maxLowPassCutoff)
         let step = cutoffStepLowPass(for: clamped)
         let scaled = clamped / step
@@ -1049,14 +1102,12 @@ struct OscopeMainView: View {
     }
 
     private func cutoffStepLowPass(for hz: Double) -> Double {
-        // Display rule
         if hz < 5000 { return 100 }
         if hz < 10000 { return 200 }
         return 500
     }
 
     private func cutoffStepHighPass(for hz: Double) -> Double {
-        // Display rule
         if hz < 100 { return 5 }
         if hz < 500 { return 10 }
         if hz < 1000 { return 20 }
@@ -1064,8 +1115,6 @@ struct OscopeMainView: View {
         return 100
     }
 
-    /// High-pass cutoff display rule:
-    /// - always integer
     private func quantizeHighPassCutoffHz(_ hz: Double) -> Double {
         let clamped = min(max(hz, minHighPassCutoff), maxHighPassCutoff)
         let step = cutoffStepHighPass(for: clamped)
@@ -1118,87 +1167,84 @@ struct OscopeMainView: View {
                 audio.notifyEQDidChange()
             }
         )
+        let eqBand = audio.eqBands[index]
+        let frequencySourceKey = AnyHashable("\(eqBand.id.uuidString)-frequency")
+        let gainSourceKey = AnyHashable("\(eqBand.id.uuidString)-gain")
+        let qSourceKey = AnyHashable("\(eqBand.id.uuidString)-q")
 
-        return GroupBox {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    Text("第 \(index + 1) 段")
-                        .font(.headline)
-                    Spacer()
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Button {
+                    enabledBinding.wrappedValue.toggle()
+                } label: {
+                    EQStatusButtonLabel(title: "启用此段", isOn: enabledBinding.wrappedValue)
                 }
+                .buttonStyle(mainControlButtonStyle)
+                .layoutPriority(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
-                HStack(spacing: 8) {
-                    Button {
-                        enabledBinding.wrappedValue.toggle()
-                    } label: {
-                        EQStatusButtonLabel(title: "启用此段", isOn: enabledBinding.wrappedValue)
-                    }
-                    .buttonStyle(mainControlButtonStyle)
-                    .layoutPriority(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    Picker("类型", selection: typeBinding) {
-                        ForEach(EQBandType.allCases) { t in
-                            Text(t.rawValue).tag(t)
-                        }
-                    }
-                    .pickerStyle(.menu)
-                    .fixedSize()
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                }
-
-                // 第 2 行：频率/增益/Q 数值
-                HStack {
-                    Text(String(format: "%.0f Hz", freqBinding.wrappedValue))
-                        .font(.system(.body, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text(String(format: "%+.1f dB", gainBinding.wrappedValue))
-                        .font(.system(.body, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text(String(format: "Q %.2f", quantizeQForDisplay(qBinding.wrappedValue)))
-                        .font(.system(.body, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                }
-
-                // 第 3 行：频率滑块
-                Slider(value: Binding(
-                    get: { eqSliderFromHz(freqBinding.wrappedValue) },
-                    set: { freqBinding.wrappedValue = oscopeEQ_QuantizeFrequencyHz(eqHzFromSlider($0)) }
-                ), in: 0...1)
-
-                // 第 4 行：增益 + Q 共用一行，宽度 3:2
-                GeometryReader { geo in
-                    let total = max(geo.size.width, 1)
-                    let spacing: CGFloat = 10
-                    let gainW = (total - spacing) * 3.0 / 5.0
-                    let qW = (total - spacing) * 2.0 / 5.0
-
-                    HStack(spacing: spacing) {
-                        // Gain: ±20 dB（系统 Slider + 双向非线性映射，0dB 在中点）
-                        Slider(
-                            value: Binding(
-                                get: { oscopeEQ_GainSliderFromDb(gainBinding.wrappedValue) },
-                                set: { gainBinding.wrappedValue = oscopeEQ_GainDbFromSlider($0) }
-                            ),
-                            in: 0...1
-                        )
-                        .frame(width: gainW)
-
-                        // Q: 0.5–8（对数手感）
-                        Slider(
-                            value: Binding(
-                                get: { oscopeEQ_QSliderFromValue(qBinding.wrappedValue) },
-                                set: { qBinding.wrappedValue = oscopeEQ_QValueFromSlider($0) }
-                            ),
-                            in: 0...1
-                        )
-                        .frame(width: qW)
+                Picker("类型", selection: typeBinding) {
+                    ForEach(EQBandType.allCases) { t in
+                        Text(t.rawValue).tag(t)
                     }
                 }
-                .frame(height: 30)
+                .pickerStyle(.menu)
+                .fixedSize()
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
+
+            HStack {
+                SmoothedValueText(freqBinding.wrappedValue, alpha: 0.55, sourceKey: frequencySourceKey) { value in
+                    String(format: "%.0f Hz", value)
+                }
+                    .font(.system(.body, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                SmoothedValueText(gainBinding.wrappedValue, alpha: 0.32, sourceKey: gainSourceKey) { value in
+                    String(format: "%+.1f dB", value)
+                }
+                    .font(.system(.body, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                SmoothedValueText(qBinding.wrappedValue, alpha: 0.32, sourceKey: qSourceKey) { value in
+                    String(format: "Q %.2f", quantizeQForDisplay(value))
+                }
+                    .font(.system(.body, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+
+            Slider(value: Binding(
+                get: { eqSliderFromHz(freqBinding.wrappedValue) },
+                set: { freqBinding.wrappedValue = oscopeEQ_QuantizeFrequencyHz(eqHzFromSlider($0)) }
+            ), in: 0...1)
+
+            GeometryReader { geo in
+                let total = max(geo.size.width, 1)
+                let spacing: CGFloat = 10
+                let gainW = (total - spacing) * 3.0 / 5.0
+                let qW = (total - spacing) * 2.0 / 5.0
+
+                HStack(spacing: spacing) {
+                    Slider(
+                        value: Binding(
+                            get: { oscopeEQ_GainSliderFromDb(gainBinding.wrappedValue) },
+                            set: { gainBinding.wrappedValue = oscopeEQ_GainDbFromSlider($0) }
+                        ),
+                        in: 0...1
+                    )
+                    .frame(width: gainW)
+
+                    Slider(
+                        value: Binding(
+                            get: { oscopeEQ_QSliderFromValue(qBinding.wrappedValue) },
+                            set: { qBinding.wrappedValue = oscopeEQ_QValueFromSlider($0) }
+                        ),
+                        in: 0...1
+                    )
+                    .frame(width: qW)
+                }
+            }
+            .frame(height: 30)
         }
     }
 }
@@ -1287,10 +1333,12 @@ private struct OscopeFlatButtonStyle: ButtonStyle {
     }
 
     var variant: Variant = .normal
+    var isTabular: Bool = false
 
     func makeBody(configuration: Configuration) -> some View {
+        let baseFont = Font.system(.body, design: .default).weight(fontWeight)
         configuration.label
-            .font(.system(.body, design: .default).weight(fontWeight))
+            .font(isTabular ? baseFont.monospacedDigit() : baseFont)
             .padding(.horizontal, 13)
             .padding(.vertical, 8)
             .background(
