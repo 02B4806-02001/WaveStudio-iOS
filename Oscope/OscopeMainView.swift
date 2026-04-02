@@ -1338,19 +1338,25 @@ struct OscopeMainView: View {
                     audio.isExternalInputActive = true
                 }
 
+                let startTime = DispatchTime.now().uptimeNanoseconds
+                var totalFramesExtracted: UInt64 = 0
+
                 while !Task.isCancelled, let chunk = source.pullMonoSamples(maxFrames: 4096) {
                     if chunk.isEmpty {
                         try? await Task.sleep(nanoseconds: 2_000_000)
                         continue
                     }
                     
-                    // Throttle the import so the hardware buffer always stays healthy without overruns
-                    while !Task.isCancelled && !audio.isReadyForExternalSamples(frameCount: chunk.count) {
-                        try? await Task.sleep(nanoseconds: 5_000_000)
-                    }
-                    
                     audio.feedExternalSamples(chunk)
                     
+                    totalFramesExtracted += UInt64(chunk.count)
+                    let expectedElapsedNanos = (totalFramesExtracted * 1_000_000_000) / UInt64(source.outputSampleRate)
+                    let actualElapsedNanos = DispatchTime.now().uptimeNanoseconds - startTime
+                    
+                    if expectedElapsedNanos > actualElapsedNanos {
+                        try? await Task.sleep(nanoseconds: expectedElapsedNanos - actualElapsedNanos)
+                    }
+
                     let state = source.playbackState
                     await MainActor.run {
                         importedAudioPositionSeconds = state.positionSeconds
