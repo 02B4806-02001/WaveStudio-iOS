@@ -1341,7 +1341,7 @@ struct OscopeMainView: View {
                 let startTime = DispatchTime.now().uptimeNanoseconds
                 var totalFramesExtracted: UInt64 = 0
 
-                while !Task.isCancelled, let chunk = source.pullMonoSamples(maxFrames: 4096) {
+                while !Task.isCancelled, let chunk = source.pullMonoSamples(maxFrames: 1024) {
                     if chunk.isEmpty {
                         try? await Task.sleep(nanoseconds: 2_000_000)
                         continue

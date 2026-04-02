@@ -563,7 +563,8 @@ final class AudioEngineManager: ObservableObject {
                 return noErr
             }
 
-            let latencyFrames = max(0, Int((self.monitorLatencyMs / 1000.0) * self.sampleRate))
+            let currentLatencyMs = self.isExternalInputActive ? max(150.0, self.monitorLatencyMs) : self.monitorLatencyMs
+            let latencyFrames = max(0, Int((currentLatencyMs / 1000.0) * self.sampleRate))
             let writeHead = self.filteredWriteIndex
 
             if !self.monitorReadIndexValid {
