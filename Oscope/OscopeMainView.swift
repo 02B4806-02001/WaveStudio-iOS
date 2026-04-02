@@ -51,6 +51,14 @@ struct OscopeMainView: View {
     private let maxHighPassCutoff: Double = 8000
 
     @StateObject private var audio = AudioEngineManager()
+    @State private var showAudioImporter: Bool = false
+    @State private var importedAudioURL: URL?
+    @State private var importedAudioName: String = ""
+    @State private var importedAudioDurationSeconds: Double = 0
+    @State private var importedAudioPositionSeconds: Double = 0
+    @State private var isImportedAudioPlaying: Bool = false
+    @State private var importedAudioErrorText: String?
+    @State private var importedAudioPlaybackTask: Task<Void, Never>?
 
     @State private var showRecordings: Bool = false
     @State private var showRecordingPanel: Bool = false
@@ -149,6 +157,11 @@ struct OscopeMainView: View {
     }
 
     var body: some View {
+        mainContent
+            .modifier(OscopeMainViewEventModifiers(view: self))
+    }
+
+    private var mainContent: some View {
         VStack(spacing: 12) {
             HStack {
                 Text("WaveStudio v0.9.0")
@@ -156,6 +169,17 @@ struct OscopeMainView: View {
                 Spacer()
 
                 HStack(spacing: 10) {
+                    Button {
+                        showAudioImporter = true
+                    } label: {
+                        Image(systemName: "waveform")
+                            .font(.system(size: 16, weight: .semibold))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(importedAudioURL == nil ? Color.primary : Color.blue)
+                    .frame(width: 28, height: 28)
+                    .accessibilityLabel("导入录音文件")
+
                     Button {
                         showFullscreenWaveform = true
                     } label: {
@@ -173,11 +197,24 @@ struct OscopeMainView: View {
                 }
             }
 
-            if showsTopDebugInfo && !audio.audioRouteDebugText.isEmpty {
-                Text(audio.audioRouteDebugText)
+            if let importedAudioURL {
+                HStack(spacing: 8) {
+                    Image(systemName: isImportedAudioPlaying ? "play.circle.fill" : "waveform")
+                        .foregroundStyle(isImportedAudioPlaying ? .blue : .secondary)
+                    Text(importedAudioName.isEmpty ? importedAudioURL.lastPathComponent : importedAudioName)
+                        .font(.system(.footnote, design: .monospaced))
+                        .lineLimit(1)
+                    Spacer()
+                    Text(String(format: "%.1f / %.1f s", importedAudioPositionSeconds, importedAudioDurationSeconds))
+                        .font(.system(.footnote, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if let importedAudioErrorText, !importedAudioErrorText.isEmpty {
+                Text(importedAudioErrorText)
                     .font(.system(.footnote, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                    .foregroundStyle(.red)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
@@ -372,91 +409,113 @@ struct OscopeMainView: View {
                 quantizeScale: quantizeScale
             )
         }
-        .onAppear {
-            audio.windowMs = windowMs
-            audio.ampScale = ampScale
-            audio.filteredAmpScale = filteredAmpScale
-            audio.filteredGainSliderValue = 0.13082402064781276
-            audio.triggerEnabled = triggerEnabled
+    }
 
-            audio.lowPassEnabled = true
-            audio.highPassEnabled = true
-            audio.lowPassOrder = lowPassOrder
-            audio.highPassOrder = highPassOrder
-            audio.lowPassCutoffHz = lowPassCutoffHz
-            audio.highPassCutoffHz = highPassCutoffHz
+    fileprivate func applyEventModifiers<V: View>(to view: V) -> some View {
+        applyImporterModifiers(to: applyStateSyncModifiers(to: view))
+    }
 
-            for i in 0..<8 {
-                if i < extraHighPassSliderValues.count, i < audio.highPassExtraCutoffs.count {
-                    let hz = Self.extraHpHzFromSlider(extraHighPassSliderValues[i])
-                    audio.highPassExtraCutoffs[i] = (hz * 10).rounded() / 10
+    fileprivate func applyStateSyncModifiers<V: View>(to view: V) -> some View {
+        view
+            .onAppear {
+                audio.windowMs = windowMs
+                audio.ampScale = ampScale
+                audio.filteredAmpScale = filteredAmpScale
+                audio.filteredGainSliderValue = 0.13082402064781276
+                audio.triggerEnabled = triggerEnabled
+
+                audio.lowPassEnabled = true
+                audio.highPassEnabled = true
+                audio.lowPassOrder = lowPassOrder
+                audio.highPassOrder = highPassOrder
+                audio.lowPassCutoffHz = lowPassCutoffHz
+                audio.highPassCutoffHz = highPassCutoffHz
+
+                for i in 0..<8 {
+                    if i < extraHighPassSliderValues.count, i < audio.highPassExtraCutoffs.count {
+                        let hz = Self.extraHpHzFromSlider(extraHighPassSliderValues[i])
+                        audio.highPassExtraCutoffs[i] = (hz * 10).rounded() / 10
+                    }
                 }
+
+                audio.reloadRecordingsFromDisk()
             }
+            .onChange(of: lowPassOrder) { _, v in audio.lowPassOrder = v }
+            .onChange(of: highPassOrder) { oldOrder, newOrder in
+                audio.highPassOrder = newOrder
 
-            audio.reloadRecordingsFromDisk()
-        }
-        .onChange(of: lowPassOrder) { _, v in audio.lowPassOrder = v }
-        .onChange(of: highPassOrder) { oldOrder, newOrder in
-            audio.highPassOrder = newOrder
+                if newOrder > oldOrder {
+                    let currentHz = highPassCutoffHz
+                    var targetHz = min(max(currentHz, Self.extraHpMin), Self.extraHpMax)
+                    targetHz = quantizeHighPassCutoffHz(targetHz)
+                    let targetSliderVal = Self.extraHpSliderFromHz(targetHz)
+                    let startIdx = max(0, oldOrder - 1)
+                    let endIdx = max(0, newOrder - 1)
 
-            if newOrder > oldOrder {
-                let currentHz = highPassCutoffHz
-                var targetHz = min(max(currentHz, Self.extraHpMin), Self.extraHpMax)
-                targetHz = quantizeHighPassCutoffHz(targetHz)
-                let targetSliderVal = Self.extraHpSliderFromHz(targetHz)
-                let startIdx = max(0, oldOrder - 1)
-                let endIdx = max(0, newOrder - 1)
-
-                for i in startIdx..<endIdx {
-                    if i < extraHighPassSliderValues.count {
-                        extraHighPassSliderValues[i] = targetSliderVal
-                        if i < audio.highPassExtraCutoffs.count {
-                            audio.highPassExtraCutoffs[i] = (targetHz * 10).rounded() / 10
+                    for i in startIdx..<endIdx {
+                        if i < extraHighPassSliderValues.count {
+                            extraHighPassSliderValues[i] = targetSliderVal
+                            if i < audio.highPassExtraCutoffs.count {
+                                audio.highPassExtraCutoffs[i] = (targetHz * 10).rounded() / 10
+                            }
                         }
                     }
                 }
             }
-        }
-        .onChange(of: lowPassCutoffHz) { _, v in audio.lowPassCutoffHz = v }
-        .onChange(of: highPassCutoffHz) { _, v in audio.highPassCutoffHz = v }
-        .onChange(of: timeSliderValue) { _, newValue in
-            let minLog = log(minWindowMs)
-            let maxLog = log(maxWindowMs)
-            let logValue = minLog + (maxLog - minLog) * newValue
-            windowMs = exp(logValue)
-            audio.windowMs = windowMs
-        }
-        .onChange(of: ampSliderValue) { _, newValue in
-            let minLog = log(minAmpScale)
-            let maxLog = log(maxAmpScale)
-            let logValue = minLog + (maxLog - minLog) * newValue
-            ampScale = quantizeScale(exp(logValue))
-            audio.ampScale = ampScale
-        }
-        .onChange(of: filteredAmpSliderValue) { _, newValue in
-            let minLog = log(minFilteredAmpScale)
-            let maxLog = log(maxFilteredAmpScale)
-            let logValue = minLog + (maxLog - minLog) * newValue
-            filteredAmpScale = quantizeScale(exp(logValue))
-            audio.filteredAmpScale = filteredAmpScale
-        }
-        .onChange(of: filterControlMode) { _, newMode in
-            if newMode == .digital {
-                syncFromAudioEngine()
+            .onChange(of: lowPassCutoffHz) { _, v in audio.lowPassCutoffHz = v }
+            .onChange(of: highPassCutoffHz) { _, v in audio.highPassCutoffHz = v }
+            .onChange(of: timeSliderValue) { _, newValue in
+                let minLog = log(minWindowMs)
+                let maxLog = log(maxWindowMs)
+                let logValue = minLog + (maxLog - minLog) * newValue
+                windowMs = exp(logValue)
+                audio.windowMs = windowMs
             }
-        }
-        .onChange(of: triggerEnabled) { _, newValue in
-            audio.triggerEnabled = newValue
-            if !newValue {
-                audio.resetTrigger()
+            .onChange(of: ampSliderValue) { _, newValue in
+                let minLog = log(minAmpScale)
+                let maxLog = log(maxAmpScale)
+                let logValue = minLog + (maxLog - minLog) * newValue
+                ampScale = quantizeScale(exp(logValue))
+                audio.ampScale = ampScale
             }
-        }
+            .onChange(of: filteredAmpSliderValue) { _, newValue in
+                let minLog = log(minFilteredAmpScale)
+                let maxLog = log(maxFilteredAmpScale)
+                let logValue = minLog + (maxLog - minLog) * newValue
+                filteredAmpScale = quantizeScale(exp(logValue))
+                audio.filteredAmpScale = filteredAmpScale
+            }
+            .onChange(of: filterControlMode) { _, newMode in
+                if newMode == .digital { syncFromAudioEngine() }
+            }
+            .onChange(of: triggerEnabled) { _, newValue in
+                audio.triggerEnabled = newValue
+                if !newValue { audio.resetTrigger() }
+            }
     }
 
-    private var activeFilterColor: Color { .blue }
+    fileprivate func applyImporterModifiers<V: View>(to view: V) -> some View {
+        view
+            .fileImporter(
+                isPresented: $showAudioImporter,
+                allowedContentTypes: [.audio, .mp3, .wav, .mpeg4Audio, .aiff],
+                allowsMultipleSelection: false
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    guard let url = urls.first else { return }
+                    startImportedAudioPlayback(url)
+                case .failure(let error):
+                    importedAudioErrorText = error.localizedDescription
+                }
+            }
+            .onDisappear {
+                importedAudioPlaybackTask?.cancel()
+                importedAudioPlaybackTask = nil
+            }
+    }
 
     // MARK: - Sync Logic
-
     private func syncFromAudioEngine() {
         lowPassEnabled = true
         highPassEnabled = true
@@ -1247,6 +1306,74 @@ struct OscopeMainView: View {
             .frame(height: 30)
         }
     }
+
+    private func startImportedAudioPlayback(_ url: URL) {
+        importedAudioPlaybackTask?.cancel()
+        importedAudioPlaybackTask = nil
+        audio.isExternalInputActive = false
+
+        let hasSecurityAccess = url.startAccessingSecurityScopedResource()
+
+        importedAudioURL = url
+        importedAudioName = url.lastPathComponent
+        importedAudioPositionSeconds = 0
+        importedAudioDurationSeconds = 0
+        importedAudioErrorText = nil
+        isImportedAudioPlaying = false
+
+        importedAudioPlaybackTask = Task {
+            defer {
+                if hasSecurityAccess {
+                    url.stopAccessingSecurityScopedResource()
+                }
+            }
+            do {
+                let source = try AudioFileInputSource(url: url, outputSampleRate: audio.sampleRate)
+
+                try source.start()
+
+                await MainActor.run {
+                    importedAudioDurationSeconds = source.totalDurationSeconds
+                    isImportedAudioPlaying = true
+                    audio.isExternalInputActive = true
+                }
+
+                while !Task.isCancelled, let chunk = source.pullMonoSamples(maxFrames: 4096) {
+                    if chunk.isEmpty {
+                        try? await Task.sleep(nanoseconds: 2_000_000)
+                        continue
+                    }
+                    
+                    // Throttle the import so the hardware buffer always stays healthy without overruns
+                    while !Task.isCancelled && !audio.isReadyForExternalSamples(frameCount: chunk.count) {
+                        try? await Task.sleep(nanoseconds: 5_000_000)
+                    }
+                    
+                    audio.feedExternalSamples(chunk)
+                    
+                    let state = source.playbackState
+                    await MainActor.run {
+                        importedAudioPositionSeconds = state.positionSeconds
+                        importedAudioDurationSeconds = state.durationSeconds
+                        isImportedAudioPlaying = state.isPlaying
+                    }
+                }
+
+                source.stop()
+                await MainActor.run {
+                    importedAudioPositionSeconds = importedAudioDurationSeconds
+                    isImportedAudioPlaying = false
+                    audio.isExternalInputActive = false
+                }
+            } catch {
+                await MainActor.run {
+                    importedAudioErrorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                    isImportedAudioPlaying = false
+                    audio.isExternalInputActive = false
+                }
+            }
+        }
+    }
 }
 
 private struct EQStatusButtonLabel: View {
@@ -1529,5 +1656,13 @@ private extension Float {
 #Preview {
     NavigationStack {
         OscopeMainView()
+    }
+}
+
+private struct OscopeMainViewEventModifiers: ViewModifier {
+    let view: OscopeMainView
+
+    func body(content: Content) -> some View {
+        view.applyEventModifiers(to: content)
     }
 }

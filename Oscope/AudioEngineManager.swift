@@ -11,6 +11,17 @@ final class AudioEngineManager: ObservableObject {
     private static let filteredGainDefaultSliderValue: Double = log(1.0 / filteredGainMinMultiplier) / log(filteredGainMaxMultiplier / filteredGainMinMultiplier)
     private static let filteredGainSnapRange: ClosedRange<Double> = 0.9...1.1
 
+    // External playback
+    @Published var isExternalInputActive: Bool = false {
+        didSet {
+            engineQueue.async { [weak self] in
+                guard let self else { return }
+                self._applyMonitoringStateIfNeeded()
+            }
+        }
+    }
+
+
     // MARK: - Debug / route visibility
 
     @Published private(set) var audioRouteDebugText: String = ""
@@ -304,7 +315,7 @@ final class AudioEngineManager: ObservableObject {
     private let uiQueue = DispatchQueue(label: "com.st.Oscope.uiWaveformTimer", qos: .userInitiated)
     private let uiPublishInterval: Double = 1.0 / 20.0
 
-    private var sampleRate: Double = 44100
+    var sampleRate: Double = 44100
 
     // Ring buffers (mono)
     private let ringCapacity = 262_144
@@ -649,6 +660,7 @@ final class AudioEngineManager: ObservableObject {
     // MARK: - Buffer handling
 
     private func handleInputBuffer(_ buffer: AVAudioPCMBuffer) {
+        if isExternalInputActive { return }
         guard let ch0 = buffer.floatChannelData?[0] else { return }
         let n = Int(buffer.frameLength)
         if n <= 0 { return }
@@ -1024,7 +1036,7 @@ final class AudioEngineManager: ObservableObject {
     // MARK: - Header actions
     func toggleWaveformPaused() { isWaveformPaused.toggle() }
     func toggleMonitoring() { isMonitoring.toggle(); _applyMonitoringStateIfNeeded() }
-    private func _applyMonitoringStateIfNeeded() { guard let monitor = monitorMixer else { return }; monitor.outputVolume = isMonitoring ? 1.0 : 0.0 }
+    private func _applyMonitoringStateIfNeeded() { guard let monitor = monitorMixer else { return }; monitor.outputVolume = (isMonitoring || isExternalInputActive) ? 1.0 : 0.0 }
 
     // MARK: - Recording pipeline
     func toggleRecording() {
@@ -1538,6 +1550,25 @@ final class AudioEngineManager: ObservableObject {
     // Backwards-compat helper (if referenced elsewhere)
     private func makeOneCycleVVVF50HzBuffer(amplitude: Float) -> [Float] {
         return makeOneCycleVVVFBuffer(frequencyHz: 100.0, amplitude: amplitude)
+    }
+
+    func isReadyForExternalSamples(frameCount: Int) -> Bool {
+        os_unfair_lock_lock(&ringLock)
+        defer { os_unfair_lock_unlock(&ringLock) }
+        
+        guard monitorReadIndexValid else { return true }
+        let cap = filteredRing.count
+        guard cap > 0 else { return false }
+        
+        let distanceToWrite = (filteredWriteIndex - monitorReadIndex + cap) % cap
+        let targetAheadFrames = Int(0.08 * sampleRate) // 150ms buffer ahead
+        
+        return distanceToWrite + frameCount <= targetAheadFrames
+    }
+
+    func feedExternalSamples(_ samples: [Float]) {
+        guard !samples.isEmpty else { return }
+        injectSamplesThroughDSP(samples)
     }
 
     private func injectSamplesThroughDSP(_ samples: [Float]) {
