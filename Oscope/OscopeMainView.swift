@@ -164,7 +164,7 @@ struct OscopeMainView: View {
     private var mainContent: some View {
         VStack(spacing: 12) {
             HStack {
-                Text("WaveStudio v0.9.0")
+                Text("WaveStudio v0.9.1")
                     .font(.title3.weight(.semibold).monospaced())
                 Spacer()
 
@@ -1338,24 +1338,17 @@ struct OscopeMainView: View {
                     audio.isExternalInputActive = true
                 }
 
-                let startTime = DispatchTime.now().uptimeNanoseconds
-                var totalFramesExtracted: UInt64 = 0
-
                 while !Task.isCancelled, let chunk = source.pullMonoSamples(maxFrames: 1024) {
                     if chunk.isEmpty {
                         try? await Task.sleep(nanoseconds: 2_000_000)
                         continue
                     }
                     
-                    audio.feedExternalSamples(chunk)
-                    
-                    totalFramesExtracted += UInt64(chunk.count)
-                    let expectedElapsedNanos = (totalFramesExtracted * 1_000_000_000) / UInt64(source.outputSampleRate)
-                    let actualElapsedNanos = DispatchTime.now().uptimeNanoseconds - startTime
-                    
-                    if expectedElapsedNanos > actualElapsedNanos {
-                        try? await Task.sleep(nanoseconds: expectedElapsedNanos - actualElapsedNanos)
+                    while !audio.isReadyForExternalSamples(frameCount: chunk.count) && !Task.isCancelled {
+                        try? await Task.sleep(nanoseconds: 2_000_000) // Sleep 2ms
                     }
+                    
+                    audio.feedExternalSamples(chunk)
 
                     let state = source.playbackState
                     await MainActor.run {

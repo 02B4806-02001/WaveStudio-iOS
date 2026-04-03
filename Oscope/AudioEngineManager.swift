@@ -314,6 +314,19 @@ final class AudioEngineManager: ObservableObject {
     private var uiTimer: DispatchSourceTimer?
     private let uiQueue = DispatchQueue(label: "com.st.Oscope.uiWaveformTimer", qos: .userInitiated)
     private let uiPublishInterval: Double = 1.0 / 20.0
+    private let uiPublishIntervalWhenTriggerEnabled: Double = 1.0 / 15.0
+    private var lastWaveformPublishTime: CFAbsoluteTime = 0
+    private var triggerDisplayCache: [Float] = []
+    private var triggerDisplayCacheNeeded: Int = 0
+    private var triggerDisplayReuseCounter: Int = 0
+    private let triggerDisplayRecomputeStrideNormal: Int = 1
+    private let triggerDisplayRecomputeStrideHeavy: Int = 1
+    private let triggerDisplayRecomputeStrideVeryHeavy: Int = 1
+    private var rawDisplayCache: [Float] = []
+    private var rawDisplayCacheNeeded: Int = 0
+    private var rawDisplayCacheColumns: Int = 0
+    private var rawDisplayReuseCounter: Int = 0
+    private let rawDisplayRecomputeStrideWhenTriggerEnabled: Int = 2
 
     var sampleRate: Double = 44100
 
@@ -329,6 +342,7 @@ final class AudioEngineManager: ObservableObject {
     private var monitorReadIndex: Int = 0
     private var ringLock = os_unfair_lock_s()
     private var monitorReadIndexValid: Bool = false
+    private var triggerStateLock = os_unfair_lock()
 
     /// Monitoring latency in milliseconds, used to read slightly behind the write head.
     /// This prevents underruns (which typically sound like periodic clicks/warbles).
@@ -824,6 +838,7 @@ final class AudioEngineManager: ObservableObject {
 
     private func startUITimer() {
         guard uiTimer == nil else { return }
+        lastWaveformPublishTime = 0
         let t = DispatchSource.makeTimerSource(queue: uiQueue)
         t.schedule(deadline: .now(), repeating: uiPublishInterval)
         t.setEventHandler { [weak self] in self?.publishWaveforms() }
@@ -835,36 +850,94 @@ final class AudioEngineManager: ObservableObject {
 
     private func publishWaveforms() {
         if isWaveformPaused { return }
+        let now = CFAbsoluteTimeGetCurrent()
+        let minInterval = triggerEnabled ? uiPublishIntervalWhenTriggerEnabled : uiPublishInterval
+        if lastWaveformPublishTime > 0, (now - lastWaveformPublishTime) < minInterval {
+            return
+        }
+        lastWaveformPublishTime = now
+
         let needed = samplesForCurrentWindow
         let recordingMeterNeeded = samplesForRecordingMeterWindow
-        let columns = 480
+        let columns = triggerEnabled ? triggerColumns(for: needed) : 480
         let meterColumns = 52
+        let shouldCaptureRecordingMeter = isRecording && !isRecordingPaused
 
-        let (rawSamples, filSamples, recordingMeterSamples): ([Float], [Float], [Float]) = {
+        if !triggerEnabled {
+            triggerDisplayCache.removeAll(keepingCapacity: true)
+            triggerDisplayCacheNeeded = 0
+            triggerDisplayReuseCounter = 0
+            rawDisplayCache.removeAll(keepingCapacity: true)
+            rawDisplayCacheNeeded = 0
+            rawDisplayCacheColumns = 0
+            rawDisplayReuseCounter = 0
+        }
+
+        let canReuseTriggerCache = triggerEnabled && triggerDisplayCacheNeeded == needed && !triggerDisplayCache.isEmpty
+        triggerDisplayReuseCounter += 1
+        let recomputeStride = triggerRecomputeStride(for: needed)
+        let shouldRecomputeTrigger = !canReuseTriggerCache || (triggerDisplayReuseCounter % max(recomputeStride, 1) == 0)
+
+        let canReuseRawCache = triggerEnabled && rawDisplayCacheNeeded == needed && rawDisplayCacheColumns == columns && !rawDisplayCache.isEmpty
+        rawDisplayReuseCounter += 1
+        let shouldRecomputeRaw = !triggerEnabled || !canReuseRawCache || (rawDisplayReuseCounter % max(rawDisplayRecomputeStrideWhenTriggerEnabled, 1) == 0)
+
+        // Keep each lock section short to reduce contention with the realtime monitor callback.
+        let (rawSamplesLatest, filSamplesLatest, filteredWriteIndexSnapshot): ([Float], [Float], Int) = {
             os_unfair_lock_lock(&ringLock)
             defer { os_unfair_lock_unlock(&ringLock) }
-            let rawWindow = snapshotWindowForDisplay(
-                from: rawRing,
-                writeIndex: rawWriteIndex,
-                needed: needed,
-                triggerState: &rawTriggerState,
-                applyTrigger: false
-            )
-            let filteredWindow = snapshotWindowForDisplay(
-                from: filteredRing,
-                writeIndex: filteredWriteIndex,
-                needed: needed,
-                triggerState: &filteredTriggerState,
-                applyTrigger: true
-            )
             return (
-                rawWindow,
-                filteredWindow,
-                snapshotLatest(from: filteredRing, writeIndex: filteredWriteIndex, needed: recordingMeterNeeded)
+                shouldRecomputeRaw
+                    ? snapshotLatest(from: rawRing, writeIndex: rawWriteIndex, needed: needed)
+                    : [],
+                shouldRecomputeTrigger
+                    ? snapshotLatest(from: filteredRing, writeIndex: filteredWriteIndex, needed: min(needed * 2, filteredRing.count))
+                    : [],
+                filteredWriteIndex
             )
         }()
 
-        let rawEnv = makeAverageEnvelope(samples: rawSamples, columns: columns)
+        let recordingMeterSamples: [Float] = {
+            guard shouldCaptureRecordingMeter else { return [] }
+            os_unfair_lock_lock(&ringLock)
+            defer { os_unfair_lock_unlock(&ringLock) }
+            return snapshotLatest(from: filteredRing, writeIndex: filteredWriteIndex, needed: recordingMeterNeeded)
+        }()
+
+        let rawSamples = shouldRecomputeRaw ? rawSamplesLatest : []
+        let filSamples: [Float] = {
+            if triggerEnabled, !shouldRecomputeTrigger, canReuseTriggerCache {
+                return triggerDisplayCache
+            }
+            os_unfair_lock_lock(&triggerStateLock)
+            defer { os_unfair_lock_unlock(&triggerStateLock) }
+            let computed = snapshotWindowForDisplay(
+                from: filSamplesLatest,
+                writeIndex: filSamplesLatest.count,
+                needed: needed,
+                triggerState: &filteredTriggerState,
+                applyTrigger: true,
+                globalWriteIndex: filteredWriteIndexSnapshot
+            )
+            if triggerEnabled {
+                triggerDisplayCache = computed
+                triggerDisplayCacheNeeded = needed
+            }
+            return computed
+        }()
+
+        let rawEnv: [Float] = {
+            if triggerEnabled, !shouldRecomputeRaw, canReuseRawCache {
+                return rawDisplayCache
+            }
+            let computed = makeAverageEnvelope(samples: rawSamples, columns: columns)
+            if triggerEnabled {
+                rawDisplayCache = computed
+                rawDisplayCacheNeeded = needed
+                rawDisplayCacheColumns = columns
+            }
+            return computed
+        }()
         let filEnv = makeAverageEnvelope(samples: filSamples, columns: columns)
         let recordingMeter: [Float] = {
             guard isRecording else { return [] }
@@ -885,6 +958,18 @@ final class AudioEngineManager: ObservableObject {
             self.recordingMeterWaveform = recordingMeter
             self.recordingDurationSeconds = recordingDuration
         }
+    }
+
+    private func triggerRecomputeStride(for needed: Int) -> Int {
+        if needed > 8_000 { return triggerDisplayRecomputeStrideVeryHeavy }
+        if needed > 4_000 { return triggerDisplayRecomputeStrideHeavy }
+        return triggerDisplayRecomputeStrideNormal
+    }
+
+    private func triggerColumns(for needed: Int) -> Int {
+        if needed > 8_000 { return 220 }
+        if needed > 4_000 { return 280 }
+        return 360
     }
 
     private func shiftedWindow(samples: [Float], crossingIndex: Int, preferredAnchor: Int) -> [Float] {
@@ -979,14 +1064,20 @@ final class AudioEngineManager: ObservableObject {
         let n = samples.count
         let cols = min(columns, max(1, n))
         var env = [Float](repeating: 0, count: cols * 2)
+        let maxPerBucketOps = 24
         for i in 0..<cols {
             let s = (i * n) / cols
             let e = max(((i + 1) * n) / cols, s + 1)
             var sum: Float = 0
             var cnt = 0
-            for j in s..<min(e, n) {
+            let upper = min(e, n)
+            let bucketLen = max(upper - s, 1)
+            let step = max(1, bucketLen / maxPerBucketOps)
+            var j = s
+            while j < upper {
                 sum += samples[j]
                 cnt += 1
+                j += step
             }
             let avg: Float = cnt > 0 ? (sum / Float(cnt)) : 0
             env[i * 2] = avg
@@ -1562,7 +1653,7 @@ final class AudioEngineManager: ObservableObject {
         guard cap > 0 else { return false }
         
         let distanceToWrite = (filteredWriteIndex - monitorReadIndex + cap) % cap
-        let targetAheadFrames = Int(0.08 * sampleRate) // 150ms buffer ahead
+        let targetAheadFrames = Int(0.25 * sampleRate) // 250ms buffer ahead
         
         return distanceToWrite + frameCount <= targetAheadFrames
     }
@@ -1975,8 +2066,15 @@ final class AudioEngineManager: ObservableObject {
         var id: Self { self }
     }
 
-    private let triggerFixedThreshold: Float = 0.02
-    private let triggerSmoothingCutoffHz: Double = 600.0
+    private let triggerMinFundamentalHz: Double = 8.0
+    private let triggerMaxFundamentalHz: Double = 220.0
+    private let triggerPredictionWeight: Double = 0.65
+    private let triggerSlopeWeight: Double = 0.25
+    private let triggerSymmetryWeight: Double = 0.10
+    private let triggerPredictionNeighborhoodRatio: Double = 0.20
+    private let triggerWeakSignalRMSFloor: Float = 0.010
+    private let triggerMaxCrossingsToScore: Int = 192
+    private let triggerSearchMaxSamples: Int = 4096
 
     @Published var triggerEnabled: Bool = false
     @Published var triggerThreshold: Float = 0.02
@@ -1986,9 +2084,11 @@ final class AudioEngineManager: ObservableObject {
     private struct TriggerLockState {
         var lastTriggerSampleIndex: Int?
         var smoothedPreviousSample: Float = 0
+        var estimatedPeriodSamples: Double?
         mutating func reset() {
             lastTriggerSampleIndex = nil
             smoothedPreviousSample = 0
+            estimatedPeriodSamples = nil
         }
     }
 
@@ -2003,7 +2103,7 @@ final class AudioEngineManager: ObservableObject {
     }
 
     private var triggerHoldoffSamples: Int {
-        max(Int((max(triggerHoldoffMs, 0) / 1000.0) * sampleRate), 1)
+        max(Int((max(triggerHoldoffMs, 0) / 1000.0) * sampleRate), 0)
     }
 
     private func snapshotWindowForDisplay(
@@ -2011,16 +2111,18 @@ final class AudioEngineManager: ObservableObject {
         writeIndex: Int,
         needed: Int,
         triggerState: inout TriggerLockState,
-        applyTrigger: Bool
+        applyTrigger: Bool,
+        globalWriteIndex: Int? = nil
     ) -> [Float] {
         guard triggerEnabled, applyTrigger else {
             triggerState.reset()
             return snapshotLatest(from: ring, writeIndex: writeIndex, needed: needed)
         }
 
-        let searchCount = min(needed * 2, ring.count)
+        let searchCount = min(max(needed, min(needed * 2, triggerSearchMaxSamples)), ring.count)
         let searchWindow = snapshotLatest(from: ring, writeIndex: writeIndex, needed: searchCount)
-        let searchWindowStartSampleIndex = max(writeIndex - searchCount, 0)
+        let effectiveWrite = globalWriteIndex ?? writeIndex
+        let searchWindowStartSampleIndex = effectiveWrite - searchCount
 
         guard let (aligned, _) = alignTriggeredWindow(
             samples: searchWindow,
@@ -2042,41 +2144,58 @@ final class AudioEngineManager: ObservableObject {
         triggerState: inout TriggerLockState
     ) -> ([Float], Int?)? {
         guard samples.count >= needed, samples.count >= 3 else { return nil }
-        let threshold = triggerFixedThreshold
+        let threshold = adaptiveTriggerThreshold(for: samples)
         let preferredAnchor = max(1, min(needed / 5, needed - 2))
-        let minimumSpacing = max(holdoffSamples, 1)
+        let isRising = (triggerDirection == .rising)
 
-        let smoothed = stronglyLowPassTriggerSamples(samples, previousSample: 0)
+        let rmsLevel = rms(samples)
+        let weakSignalFloor = max(abs(triggerThreshold) * 0.8, triggerWeakSignalRMSFloor)
+        let estimatedPeriod: Double?
+        if rmsLevel >= weakSignalFloor {
+            estimatedPeriod = estimateFundamentalPeriodDecimated(samples: samples, previous: triggerState.estimatedPeriodSamples)
+            if let estimatedPeriod {
+                triggerState.estimatedPeriodSamples = estimatedPeriod
+            }
+        } else {
+            estimatedPeriod = triggerState.estimatedPeriodSamples
+        }
 
-        var crossings: [Int] = []
-        for i in 1..<smoothed.count {
-            if smoothed[i - 1] < threshold, smoothed[i] >= threshold {
-                crossings.append(i)
+        var crossings: [(index: Int, slope: Float)] = []
+        for i in 1..<(samples.count - 1) {
+            let slope = samples[i] - samples[i - 1]
+            let slopePass = isRising ? (slope > 0) : (slope < 0)
+            if !slopePass { continue }
+            if isRising {
+                if samples[i - 1] < threshold, samples[i] >= threshold {
+                    crossings.append((i, slope))
+                }
+            } else {
+                if samples[i - 1] > threshold, samples[i] <= threshold {
+                    crossings.append((i, slope))
+                }
             }
         }
 
         guard !crossings.isEmpty else { return nil }
+        crossings = reduceCrossingsForScoring(crossings, estimatedPeriod: estimatedPeriod, triggerState: triggerState, searchWindowStartSampleIndex: searchWindowStartSampleIndex)
 
         let maxStart = samples.count - needed
         let validCrossings = crossings.filter { c in
-            let s = c - preferredAnchor
+            let s = c.index - preferredAnchor
             return s >= 0 && s <= maxStart
         }
         guard !validCrossings.isEmpty else { return nil }
 
-        let sortedCrossings = validCrossings.sorted()
-        var acceptedCrossings: [Int] = []
-        var lastAcceptedGlobalIndex = triggerState.lastTriggerSampleIndex
-        for crossing in sortedCrossings {
-            let globalIndex = searchWindowStartSampleIndex + crossing
-            if let lastAcceptedGlobalIndex, globalIndex - lastAcceptedGlobalIndex < minimumSpacing {
-                continue
-            }
-            acceptedCrossings.append(crossing)
-            lastAcceptedGlobalIndex = globalIndex
-        }
-
-        let chosenCrossing = acceptedCrossings.last ?? sortedCrossings.last!
+        let chosenCrossing = chooseBestTriggerCrossing(
+            validCrossings,
+            samples: samples,
+            searchWindowStartSampleIndex: searchWindowStartSampleIndex,
+            holdoffSamples: holdoffSamples,
+            preferredAnchor: preferredAnchor,
+            estimatedPeriod: estimatedPeriod,
+            triggerState: triggerState
+        )
+        guard let chosenCrossing else { return nil }
         let globalChosenIndex = searchWindowStartSampleIndex + chosenCrossing
         triggerState.lastTriggerSampleIndex = globalChosenIndex
         return extractLinearWindow(samples: samples, crossingIndex: chosenCrossing, preferredAnchor: preferredAnchor, needed: needed)
@@ -2091,18 +2210,228 @@ final class AudioEngineManager: ObservableObject {
         return (Array(samples[start..<(start + needed)]), crossingIndex - start)
     }
 
-    private func stronglyLowPassTriggerSamples(_ samples: [Float], previousSample: Float) -> [Float] {
-        guard !samples.isEmpty else { return [] }
-        let sr = max(sampleRate, 8_000)
-        let cutoff = min(triggerSmoothingCutoffHz, sr * 0.25)
-        let dt = 1.0 / sr
-        let rc = 1.0 / (2.0 * Double.pi * max(cutoff, 1.0))
-        let alpha = Float(dt / (rc + dt))
-        var last = previousSample
-        return samples.map { sample in
-            last += alpha * (sample - last)
-            return last
+    private func adaptiveTriggerThreshold(for samples: [Float]) -> Float {
+        let base = abs(triggerThreshold)
+        guard !samples.isEmpty else { return base }
+        var energy: Double = 0
+        for s in samples { energy += Double(s * s) }
+        let rms = Float(sqrt(energy / Double(samples.count)))
+        return max(base, rms * 0.10)
+    }
+
+    private func rms(_ samples: [Float]) -> Float {
+        guard !samples.isEmpty else { return 0 }
+        var energy: Double = 0
+        for s in samples { energy += Double(s * s) }
+        return Float(sqrt(energy / Double(samples.count)))
+    }
+
+    private func estimateFundamentalPeriod(samples: [Float], previous: Double?) -> Double? {
+        guard samples.count >= 64 else { return previous }
+
+        let n = samples.count
+        let mean = samples.reduce(0, +) / Float(max(n, 1))
+        var centered = [Float](repeating: 0, count: n)
+        for i in 0..<n { centered[i] = samples[i] - mean }
+
+        let sr = max(sampleRate, 1)
+        let minLagBase = max(4, Int(sr / triggerMaxFundamentalHz))
+        let maxLagBase = min(n / 2, Int(sr / triggerMinFundamentalHz))
+
+        let minLag: Int
+        let maxLag: Int
+        if let previous, previous > 4 {
+            let window = max(previous * 0.45, 24.0)
+            minLag = max(minLagBase, Int((previous - window).rounded(.down)))
+            maxLag = min(maxLagBase, Int((previous + window).rounded(.up)))
+        } else {
+            minLag = minLagBase
+            maxLag = maxLagBase
         }
+        guard minLag < maxLag else { return previous }
+
+        var bestLag = -1
+        var bestScore = -Double.greatestFiniteMagnitude
+        let lagSpan = Double(max(maxLag - minLag, 1))
+
+        for lag in minLag...maxLag {
+            var dot: Double = 0
+            var e0: Double = 0
+            var e1: Double = 0
+            let limit = n - lag
+            if limit <= 0 { continue }
+            for i in 0..<limit {
+                let a = Double(centered[i])
+                let b = Double(centered[i + lag])
+                dot += a * b
+                e0 += a * a
+                e1 += b * b
+            }
+            let denom = sqrt(max(e0 * e1, 1e-18))
+            let corr = dot / denom
+            let lagBias = 0.85 + 0.15 * (Double(lag - minLag) / lagSpan)
+            let score = corr * lagBias
+            if score > bestScore {
+                bestScore = score
+                bestLag = lag
+            }
+        }
+
+        guard bestLag > 0, bestScore > 0.15 else { return previous }
+        let measured = Double(bestLag)
+        guard let previous else { return measured }
+
+        // Keep lock stable while still allowing gradual frequency drift.
+        let ratio = measured / max(previous, 1)
+        if ratio > 0.5 && ratio < 2.0 {
+            return previous * 0.82 + measured * 0.18
+        }
+        return measured
+    }
+
+    private var triggerPeriodEstimateCounter: Int = 0
+    private let triggerPeriodEstimateStride: Int = 8
+    private let triggerPeriodEstimateMaxSamples: Int = 2048
+
+    private func estimateFundamentalPeriodDecimated(samples: [Float], previous: Double?) -> Double? {
+        triggerPeriodEstimateCounter += 1
+        if let previous,
+           triggerPeriodEstimateCounter % max(triggerPeriodEstimateStride, 1) != 0 {
+            return previous
+        }
+
+        let bounded: [Float]
+        if samples.count > triggerPeriodEstimateMaxSamples {
+            bounded = Array(samples.suffix(triggerPeriodEstimateMaxSamples))
+        } else {
+            bounded = samples
+        }
+        return estimateFundamentalPeriod(samples: bounded, previous: previous)
+    }
+
+    private func chooseBestTriggerCrossing(
+        _ crossings: [(index: Int, slope: Float)],
+        samples: [Float],
+        searchWindowStartSampleIndex: Int,
+        holdoffSamples: Int,
+        preferredAnchor: Int,
+        estimatedPeriod: Double?,
+        triggerState: TriggerLockState
+    ) -> Int? {
+        let scopedCrossings: [(index: Int, slope: Float)] = {
+            guard let period = estimatedPeriod,
+                  let last = triggerState.lastTriggerSampleIndex,
+                  period > 1 else {
+                return crossings
+            }
+
+            let predictedLocal = (Double(last) + period) - Double(searchWindowStartSampleIndex)
+            let neighborhood = max(period * triggerPredictionNeighborhoodRatio, 2.0)
+            let filtered = crossings.filter { abs(Double($0.index) - predictedLocal) <= neighborhood }
+            return filtered.isEmpty ? crossings : filtered
+        }()
+
+        let maxAbsSlope = max(scopedCrossings.map { abs($0.slope) }.max() ?? 0, 1e-7)
+        var bestIndex: Int?
+        var bestScore = -Double.greatestFiniteMagnitude
+        let anchorRange = Double(max(1, samples.count - preferredAnchor))
+
+        for crossing in scopedCrossings {
+            let globalIndex = searchWindowStartSampleIndex + crossing.index
+            if holdoffSamples > 0,
+               let last = triggerState.lastTriggerSampleIndex,
+               (globalIndex - last) < holdoffSamples {
+                continue
+            }
+
+            let slopeScore = Double(abs(crossing.slope) / maxAbsSlope)
+            let anchorScore = 1.0 - min(abs(Double(crossing.index - preferredAnchor)) / anchorRange, 1.0)
+
+            var predictionScore = 0.0
+            if let period = estimatedPeriod,
+               let last = triggerState.lastTriggerSampleIndex,
+               period > 1 {
+                let predicted = Double(last) + period
+                let error = abs(Double(globalIndex) - predicted)
+                let sigma = max(period * 0.35, 1.0)
+                predictionScore = exp(-(error * error) / (2.0 * sigma * sigma))
+            }
+
+            let symmetryScore = halfWaveSymmetryScore(
+                at: crossing.index,
+                samples: samples,
+                estimatedPeriod: estimatedPeriod
+            )
+
+            let combined =
+                triggerSlopeWeight * slopeScore +
+                triggerPredictionWeight * predictionScore +
+                triggerSymmetryWeight * symmetryScore +
+                0.10 * anchorScore
+
+            if combined > bestScore {
+                bestScore = combined
+                bestIndex = crossing.index
+            }
+        }
+
+        if bestIndex != nil { return bestIndex }
+        return scopedCrossings.last?.index
+    }
+
+    private func reduceCrossingsForScoring(
+        _ crossings: [(index: Int, slope: Float)],
+        estimatedPeriod: Double?,
+        triggerState: TriggerLockState,
+        searchWindowStartSampleIndex: Int
+    ) -> [(index: Int, slope: Float)] {
+        guard crossings.count > triggerMaxCrossingsToScore else { return crossings }
+
+        // If prediction is available, first keep points near the expected phase.
+        if let period = estimatedPeriod,
+           let last = triggerState.lastTriggerSampleIndex,
+           period > 1 {
+            let predictedLocal = (Double(last) + period) - Double(searchWindowStartSampleIndex)
+            let neighborhood = max(period * triggerPredictionNeighborhoodRatio * 1.5, 3.0)
+            let near = crossings.filter { abs(Double($0.index) - predictedLocal) <= neighborhood }
+            if near.count >= 4 {
+                return compactByStride(near, maxCount: triggerMaxCrossingsToScore)
+            }
+        }
+
+        return compactByStride(crossings, maxCount: triggerMaxCrossingsToScore)
+    }
+
+    private func compactByStride(_ crossings: [(index: Int, slope: Float)], maxCount: Int) -> [(index: Int, slope: Float)] {
+        guard crossings.count > maxCount, maxCount > 0 else { return crossings }
+        let stride = max(1, Int(ceil(Double(crossings.count) / Double(maxCount))))
+        var out: [(index: Int, slope: Float)] = []
+        out.reserveCapacity(maxCount)
+        var i = 0
+        while i < crossings.count {
+            out.append(crossings[i])
+            i += stride
+        }
+        if let last = crossings.last, out.last?.index != last.index {
+            out.append(last)
+        }
+        if out.count > maxCount {
+            return Array(out.prefix(maxCount))
+        }
+        return out
+    }
+
+    private func halfWaveSymmetryScore(at crossing: Int, samples: [Float], estimatedPeriod: Double?) -> Double {
+        guard let period = estimatedPeriod else { return 0 }
+        let half = max(Int(period * 0.5), 1)
+        let left = crossing - half
+        let right = crossing + half
+        guard left >= 0, right < samples.count else { return 0 }
+        let a = samples[left]
+        let b = samples[right]
+        let denom = abs(a) + abs(b) + 1e-6
+        let asym = abs(a + b) / denom
+        return 1.0 - Double(min(max(asym, 0), 1))
     }
 
     static func alignedTriggerWindow(
@@ -2116,6 +2445,8 @@ final class AudioEngineManager: ObservableObject {
         guard enabled else { return (samples, previousTriggerIndex) }
         let manager = AudioEngineManager()
         manager.triggerEnabled = enabled
+        manager.triggerThreshold = threshold
+        manager.triggerDirection = direction
         manager.triggerHoldoffMs = Double(holdoffSamples)
         manager.sampleRate = 1000
         var state = TriggerLockState(lastTriggerSampleIndex: previousTriggerIndex)

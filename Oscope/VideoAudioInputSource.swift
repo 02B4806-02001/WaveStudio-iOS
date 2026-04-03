@@ -183,51 +183,17 @@ final class AudioFileInputSource {
         guard startedReading, playbackState.isPlaying else { return nil }
         guard maxFrames > 0 else { return [] }
 
-        if usesAVAudioFileFallback {
-            return pullMonoSamplesFromAudioFile(maxFrames: maxFrames)
-        }
-
-        if pendingOutputSamples.count >= maxFrames {
-            let out = Array(pendingOutputSamples.prefix(maxFrames))
-            pendingOutputSamples.removeFirst(maxFrames)
-            return out
-        }
-
         while pendingOutputSamples.count < maxFrames {
-            guard let sampleBuffer = trackOutput?.copyNextSampleBuffer() else {
+            let reachedEnd: Bool
+            if usesAVAudioFileFallback {
+                reachedEnd = !pullMoreFromAudioFile(maxFramesToRead: maxFrames)
+            } else {
+                reachedEnd = !pullMoreFromAssetReader()
+            }
+            if reachedEnd {
                 playbackState.isPlaying = false
                 playbackState.finished = true
                 break
-            }
-
-            let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-            if pts.isValid, pts.isNumeric {
-                playbackState.positionSeconds = max(0, pts.seconds)
-            }
-
-            guard let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { continue }
-
-            var lengthAtOffset = 0
-            var totalLength = 0
-            var dataPointer: UnsafeMutablePointer<Int8>?
-            let status = CMBlockBufferGetDataPointer(
-                blockBuffer,
-                atOffset: 0,
-                lengthAtOffsetOut: &lengthAtOffset,
-                totalLengthOut: &totalLength,
-                dataPointerOut: &dataPointer
-            )
-            guard status == kCMBlockBufferNoErr, let dataPointer else { continue }
-
-            let totalFloatCount = totalLength / MemoryLayout<Float>.size
-            guard totalFloatCount > 0 else { continue }
-
-            let floatPointer = dataPointer.withMemoryRebound(to: Float.self, capacity: totalFloatCount) { $0 }
-            let interleaved = Array(UnsafeBufferPointer(start: floatPointer, count: totalFloatCount))
-            let mono = downmixToMono(interleavedSamples: interleaved, channels: sourceChannelCount)
-            let resampled = resampleIfNeeded(mono)
-            if !resampled.isEmpty {
-                pendingOutputSamples.append(contentsOf: resampled)
             }
         }
 
@@ -238,29 +204,60 @@ final class AudioFileInputSource {
         return out
     }
 
-    private func pullMonoSamplesFromAudioFile(maxFrames: Int) -> [Float]? {
-        guard let audioFile else { return nil }
+    private func pullMoreFromAssetReader() -> Bool {
+        guard let sampleBuffer = trackOutput?.copyNextSampleBuffer() else {
+            return false
+        }
+
+        let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        if pts.isValid, pts.isNumeric {
+            playbackState.positionSeconds = max(0, pts.seconds)
+        }
+
+        guard let blockBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { return true }
+
+        var lengthAtOffset = 0
+        var totalLength = 0
+        var dataPointer: UnsafeMutablePointer<Int8>?
+        let status = CMBlockBufferGetDataPointer(
+            blockBuffer,
+            atOffset: 0,
+            lengthAtOffsetOut: &lengthAtOffset,
+            totalLengthOut: &totalLength,
+            dataPointerOut: &dataPointer
+        )
+        guard status == kCMBlockBufferNoErr, let dataPointer else { return true }
+
+        let totalFloatCount = totalLength / MemoryLayout<Float>.size
+        guard totalFloatCount > 0 else { return true }
+
+        let floatPointer = dataPointer.withMemoryRebound(to: Float.self, capacity: totalFloatCount) { $0 }
+        let interleaved = Array(UnsafeBufferPointer(start: floatPointer, count: totalFloatCount))
+        let mono = downmixToMono(interleavedSamples: interleaved, channels: sourceChannelCount)
+        let resampled = resampleIfNeeded(mono)
+        if !resampled.isEmpty {
+            pendingOutputSamples.append(contentsOf: resampled)
+        }
+        return true
+    }
+
+    private func pullMoreFromAudioFile(maxFramesToRead: Int) -> Bool {
+        guard let audioFile else { return false }
         let sourceFormat = audioFile.processingFormat
-        let frameCapacity = AVAudioFrameCount(maxFrames)
+        let frameCapacity = AVAudioFrameCount(maxFramesToRead)
         guard let buffer = AVAudioPCMBuffer(pcmFormat: sourceFormat, frameCapacity: frameCapacity) else {
-            playbackState.isPlaying = false
-            playbackState.finished = true
-            return nil
+            return false
         }
 
         do {
             try audioFile.read(into: buffer, frameCount: frameCapacity)
         } catch {
-            playbackState.isPlaying = false
-            playbackState.finished = true
-            return nil
+            return false
         }
 
         let framesRead = Int(buffer.frameLength)
         guard framesRead > 0 else {
-            playbackState.isPlaying = false
-            playbackState.finished = true
-            return nil
+            return false
         }
 
         let channels = Int(sourceFormat.channelCount)
@@ -280,7 +277,7 @@ final class AudioFileInputSource {
                 }
             }
         } else {
-            return []
+            return true // Continue pulling
         }
 
         fallbackFramePosition += AVAudioFramePosition(framesRead)
@@ -288,7 +285,10 @@ final class AudioFileInputSource {
         playbackState.positionSeconds = Double(fallbackFramePosition) / sr
 
         let resampled = resampleIfNeeded(mono)
-        return resampled.isEmpty ? [] : Array(resampled.prefix(maxFrames))
+        if !resampled.isEmpty {
+            pendingOutputSamples.append(contentsOf: resampled)
+        }
+        return true
     }
 
     private func downmixToMono(interleavedSamples: [Float], channels: Int) -> [Float] {
