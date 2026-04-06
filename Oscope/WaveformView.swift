@@ -19,8 +19,9 @@ struct WaveformView: View {
     var gridColor: Color = Color.primary.opacity(0.07)
     var centerLineColor: Color = Color.primary.opacity(0.14)
     var cornerRadius: CGFloat = 10
+    var waveformLineWidth: CGFloat = 1.7
+    var waveformOpacity: Double = 1.0
 
-    private let waveformLineWidth: CGFloat = 1.7
     private let gridLineCount: Int = 7
 
     var body: some View {
@@ -83,7 +84,7 @@ struct WaveformView: View {
                         }
                     }
 
-                    context.stroke(path, with: .color(strokeColor), lineWidth: waveformLineWidth)
+                    context.stroke(path, with: .color(strokeColor.opacity(waveformOpacity)), lineWidth: waveformLineWidth)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             }

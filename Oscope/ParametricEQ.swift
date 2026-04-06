@@ -29,7 +29,7 @@ struct ParametricEQ {
             guard b.enabled else { return Biquad() }
             let f = min(max(b.frequencyHz, 20.0), sr * 0.49)
             let q = max(0.1, b.q)
-            let gainDb = max(-30.0, min(30.0, b.gainDb))
+            let gainDb = max(-32.0, min(32.0, b.gainDb))
             switch b.type {
             case .lowShelf:
                 return BiquadDesignRBJ.lowShelf(sampleRate: sr, frequencyHz: f, q: q, gainDb: gainDb)

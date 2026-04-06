@@ -4,8 +4,6 @@ import os
 
 final class AudioEngineManager: ObservableObject {
     // Published state for UI
-    @Published private(set) var isRunning: Bool = false
-    
     private static let filteredGainMinMultiplier: Double = 0.5
     private static let filteredGainMaxMultiplier: Double = 100.0
     private static let filteredGainDefaultSliderValue: Double = log(1.0 / filteredGainMinMultiplier) / log(filteredGainMaxMultiplier / filteredGainMinMultiplier)
@@ -208,6 +206,7 @@ final class AudioEngineManager: ObservableObject {
     private var eq: ParametricEQ?
 
     @Published var isWaveformPaused: Bool = false
+    @Published var isRunning: Bool = false
     @Published var isMonitoring: Bool = false
     @Published var isRecording: Bool = false
     @Published private(set) var isRecordingPaused: Bool = false
@@ -2066,39 +2065,96 @@ final class AudioEngineManager: ObservableObject {
         var id: Self { self }
     }
 
-    private let triggerMinFundamentalHz: Double = 8.0
-    private let triggerMaxFundamentalHz: Double = 220.0
-    private let triggerPredictionWeight: Double = 0.65
-    private let triggerSlopeWeight: Double = 0.25
+    private let triggerMinFundamentalHz: Double = 1.0
+    private let triggerMaxFundamentalHz: Double = 240.0
+    private let triggerPredictionWeight: Double = 0.72
+    private let triggerSlopeWeight: Double = 0.18
     private let triggerSymmetryWeight: Double = 0.10
-    private let triggerPredictionNeighborhoodRatio: Double = 0.20
-    private let triggerWeakSignalRMSFloor: Float = 0.010
+    private let triggerHistoryWeight: Double = 0.14
+    private let triggerEdgeConsistencyWeight: Double = 0.08
+    private let triggerPredictionNeighborhoodRatio: Double = 0.14
+    private let triggerMaxAcceptedPeriodJumpRatio: Double = 0.30
+    private let triggerMinimumConfidenceForAcceptance: Double = 0.46
+    private let triggerMinimumConfidenceMargin: Double = 0.07
+    private let triggerAmbiguousScoreMargin: Double = 0.055
+    private let triggerPhaseStickinessMargin: Double = 0.075
+    private let triggerMaxPredictionErrorRatio: Double = 0.22
+    private let triggerWeakSignalRMSFloor: Float = 0.006
     private let triggerMaxCrossingsToScore: Int = 192
-    private let triggerSearchMaxSamples: Int = 4096
+    private let triggerSearchMaxSamples: Int = 6144
+    private let triggerHistoryFingerprintSamples: Int = 24
+    private let triggerEdgeConsistencyRadius: Int = 3
+    private let triggerAssistLowPassCutoffHz: Double = 360.0
+    private let triggerAssistLowPassOrder: Int = 3
+    private let triggerLowFrequencyPreferenceHz: Double = 60.0
+    private let triggerConditioningHighShelfHz: Double = 156.0
+    private let triggerConditioningHighShelfGainDb: Double = -40.0
+    private let triggerConditioningHighShelfQ: Double = 2.00
+    private let triggerConditioningLowPassHz: Double = 800.0
+    private let triggerConditioningLowPassOrder: Int = 4
+
+    enum TriggerSourceMode: String, CaseIterable, Identifiable {
+        case output = "output"
+        case conditioned = "conditioned"
+
+        var id: String { rawValue }
+
+        var displayName: String {
+            switch self {
+            case .output:
+                return "输出波形"
+            case .conditioned:
+                return "触发滤波波形"
+            }
+        }
+    }
+    private let triggerCrossingHysteresisRatio: Double = 0.18
+    private let triggerCrossingHysteresisFloor: Float = 0.002
+    private let triggerHalfCycleAliasToleranceRatio: Double = 0.12
+    private let triggerHalfCycleAliasPenalty: Double = 0.22
+    private let triggerPhaseErrorEmaAlpha: Double = 0.18
 
     @Published var triggerEnabled: Bool = false
     @Published var triggerThreshold: Float = 0.02
     @Published var triggerDirection: TriggerDirection = .rising
     @Published var triggerHoldoffMs: Double = 1.0
+    @Published var triggerSourceMode: TriggerSourceMode = .output {
+        didSet {
+            if triggerSourceMode != oldValue {
+                resetTrigger()
+            }
+        }
+    }
 
     private struct TriggerLockState {
         var lastTriggerSampleIndex: Int?
         var smoothedPreviousSample: Float = 0
         var estimatedPeriodSamples: Double?
+        var lastTriggerFingerprint: [Float] = []
+        var phaseErrorRatioEMA: Double = 0
         mutating func reset() {
             lastTriggerSampleIndex = nil
             smoothedPreviousSample = 0
             estimatedPeriodSamples = nil
+            lastTriggerFingerprint = []
+            phaseErrorRatioEMA = 0
         }
     }
 
     private var rawTriggerState = TriggerLockState()
     private var filteredTriggerState = TriggerLockState()
+    private var triggerLastRawPeriodCandidate: Double?
+    private var triggerLastLowPassPeriodCandidate: Double?
+    private var triggerPeriodEstimatorPhase: Int = 0
 
     func resetTrigger() {
         os_unfair_lock_lock(&ringLock)
         rawTriggerState.reset()
         filteredTriggerState.reset()
+        triggerPeriodEstimateCounter = 0
+        triggerLastRawPeriodCandidate = nil
+        triggerLastLowPassPeriodCandidate = nil
+        triggerPeriodEstimatorPhase = 0
         os_unfair_lock_unlock(&ringLock)
     }
 
@@ -2121,11 +2177,13 @@ final class AudioEngineManager: ObservableObject {
 
         let searchCount = min(max(needed, min(needed * 2, triggerSearchMaxSamples)), ring.count)
         let searchWindow = snapshotLatest(from: ring, writeIndex: writeIndex, needed: searchCount)
+        let triggerSearchWindow = triggerDetectionSamples(from: searchWindow)
         let effectiveWrite = globalWriteIndex ?? writeIndex
         let searchWindowStartSampleIndex = effectiveWrite - searchCount
 
         guard let (aligned, _) = alignTriggeredWindow(
-            samples: searchWindow,
+            samples: triggerSearchWindow,
+            renderSamples: searchWindow,
             needed: needed,
             searchWindowStartSampleIndex: searchWindowStartSampleIndex,
             holdoffSamples: triggerHoldoffSamples,
@@ -2138,12 +2196,15 @@ final class AudioEngineManager: ObservableObject {
 
     private func alignTriggeredWindow(
         samples: [Float],
+        renderSamples: [Float]? = nil,
         needed: Int,
         searchWindowStartSampleIndex: Int,
         holdoffSamples: Int,
         triggerState: inout TriggerLockState
     ) -> ([Float], Int?)? {
+        let extractionSamples = renderSamples ?? samples
         guard samples.count >= needed, samples.count >= 3 else { return nil }
+        guard extractionSamples.count >= needed, extractionSamples.count == samples.count else { return nil }
         let threshold = adaptiveTriggerThreshold(for: samples)
         let preferredAnchor = max(1, min(needed / 5, needed - 2))
         let isRising = (triggerDirection == .rising)
@@ -2152,26 +2213,78 @@ final class AudioEngineManager: ObservableObject {
         let weakSignalFloor = max(abs(triggerThreshold) * 0.8, triggerWeakSignalRMSFloor)
         let estimatedPeriod: Double?
         if rmsLevel >= weakSignalFloor {
-            estimatedPeriod = estimateFundamentalPeriodDecimated(samples: samples, previous: triggerState.estimatedPeriodSamples)
-            if let estimatedPeriod {
-                triggerState.estimatedPeriodSamples = estimatedPeriod
+            if shouldRefreshTriggerPeriodEstimate(previous: triggerState.estimatedPeriodSamples) {
+                let (rawEstimatedPeriod, lowPassEstimatedPeriod) =
+                    staggeredFundamentalPeriodCandidates(samples: samples, previous: triggerState.estimatedPeriodSamples)
+                let measuredPeriod = chooseFundamentalPeriodCandidate(
+                    raw: rawEstimatedPeriod,
+                    lowPass: lowPassEstimatedPeriod,
+                    previous: triggerState.estimatedPeriodSamples,
+                    sampleRate: sampleRate
+                )
+                if let measuredPeriod {
+                    estimatedPeriod = Self.stabilizedTriggerPeriod(
+                        previous: triggerState.estimatedPeriodSamples,
+                        measured: measuredPeriod,
+                        maxAcceptedJumpRatio: triggerMaxAcceptedPeriodJumpRatio
+                    )
+                    triggerState.estimatedPeriodSamples = estimatedPeriod
+                } else {
+                    estimatedPeriod = triggerState.estimatedPeriodSamples
+                }
+            } else {
+                estimatedPeriod = triggerState.estimatedPeriodSamples
             }
         } else {
             estimatedPeriod = triggerState.estimatedPeriodSamples
         }
 
         var crossings: [(index: Int, slope: Float)] = []
+        let hysteresis = max(
+            triggerCrossingHysteresisFloor,
+            Float(abs(Double(threshold)) * triggerCrossingHysteresisRatio),
+            rmsLevel * 0.06
+        )
+        let lowThreshold = threshold - hysteresis
+        let highThreshold = threshold + hysteresis
+        var armed = isRising ? (samples[0] <= lowThreshold) : (samples[0] >= highThreshold)
+
         for i in 1..<(samples.count - 1) {
-            let slope = samples[i] - samples[i - 1]
+            let prev = samples[i - 1]
+            let current = samples[i]
+            let slope = current - prev
             let slopePass = isRising ? (slope > 0) : (slope < 0)
-            if !slopePass { continue }
+
             if isRising {
-                if samples[i - 1] < threshold, samples[i] >= threshold {
+                if current <= lowThreshold { armed = true }
+                if armed, slopePass, prev < lowThreshold, current >= highThreshold {
                     crossings.append((i, slope))
+                    armed = false
                 }
             } else {
-                if samples[i - 1] > threshold, samples[i] <= threshold {
+                if current >= highThreshold { armed = true }
+                if armed, slopePass, prev > highThreshold, current <= lowThreshold {
                     crossings.append((i, slope))
+                    armed = false
+                }
+            }
+        }
+
+        // Keep robustness at low-SNR sweep segments: if hysteresis was too strict,
+        // fall back to the original single-threshold edge crossing scan.
+        if crossings.isEmpty {
+            for i in 1..<(samples.count - 1) {
+                let slope = samples[i] - samples[i - 1]
+                let slopePass = isRising ? (slope > 0) : (slope < 0)
+                if !slopePass { continue }
+                if isRising {
+                    if samples[i - 1] < threshold, samples[i] >= threshold {
+                        crossings.append((i, slope))
+                    }
+                } else {
+                    if samples[i - 1] > threshold, samples[i] <= threshold {
+                        crossings.append((i, slope))
+                    }
                 }
             }
         }
@@ -2190,6 +2303,7 @@ final class AudioEngineManager: ObservableObject {
             validCrossings,
             samples: samples,
             searchWindowStartSampleIndex: searchWindowStartSampleIndex,
+            needed: needed,
             holdoffSamples: holdoffSamples,
             preferredAnchor: preferredAnchor,
             estimatedPeriod: estimatedPeriod,
@@ -2197,8 +2311,48 @@ final class AudioEngineManager: ObservableObject {
         )
         guard let chosenCrossing else { return nil }
         let globalChosenIndex = searchWindowStartSampleIndex + chosenCrossing
+        if let period = estimatedPeriod,
+           let last = triggerState.lastTriggerSampleIndex,
+           period > 1 {
+            let phaseErrorRatio = min(abs(Double(globalChosenIndex - last) - period) / max(period, 1.0), 1.0)
+            triggerState.phaseErrorRatioEMA =
+                triggerState.phaseErrorRatioEMA * (1.0 - triggerPhaseErrorEmaAlpha) +
+                phaseErrorRatio * triggerPhaseErrorEmaAlpha
+        }
         triggerState.lastTriggerSampleIndex = globalChosenIndex
-        return extractLinearWindow(samples: samples, crossingIndex: chosenCrossing, preferredAnchor: preferredAnchor, needed: needed)
+        let aligned = extractLinearWindow(samples: extractionSamples, crossingIndex: chosenCrossing, preferredAnchor: preferredAnchor, needed: needed)
+        let triggerAligned = extractLinearWindow(samples: samples, crossingIndex: chosenCrossing, preferredAnchor: preferredAnchor, needed: needed)
+        if let fingerprint = triggerFingerprint(samples: triggerAligned.0, start: 0, length: triggerAligned.0.count) {
+            triggerState.lastTriggerFingerprint = fingerprint
+        }
+        return aligned
+    }
+
+    private func triggerDetectionSamples(from samples: [Float]) -> [Float] {
+        guard triggerSourceMode == .conditioned else { return samples }
+        guard !samples.isEmpty else { return samples }
+
+        var conditioned = samples
+        var highShelf = BiquadDesign.highShelf(
+            sampleRate: sampleRate,
+            cutoffHz: triggerConditioningHighShelfHz,
+            q: triggerConditioningHighShelfQ,
+            gainDb: triggerConditioningHighShelfGainDb
+        )
+        highShelf.process(&conditioned)
+        applyTriggerConditioningLowPass(&conditioned, cutoffHz: triggerConditioningLowPassHz, sampleRate: sampleRate)
+        return conditioned
+    }
+
+    private func applyTriggerConditioningLowPass(_ samples: inout [Float], cutoffHz: Double, sampleRate: Double) {
+        guard !samples.isEmpty else { return }
+        var lowPass = IntegerRCCascadeFilter(
+            kind: .lowpass,
+            sampleRate: sampleRate,
+            cutoff: cutoffHz,
+            order: triggerConditioningLowPassOrder
+        )
+        lowPass.process(&samples)
     }
 
     private func extractLinearWindow(samples: [Float], crossingIndex: Int, preferredAnchor: Int, needed: Int) -> ([Float], Int) {
@@ -2269,7 +2423,9 @@ final class AudioEngineManager: ObservableObject {
             }
             let denom = sqrt(max(e0 * e1, 1e-18))
             let corr = dot / denom
-            let lagBias = 0.85 + 0.15 * (Double(lag - minLag) / lagSpan)
+            // Give slightly more preference to longer periods so VVVF fundamentals
+            // win over stronger subharmonic/harmonic crossings when the waveform is cleanly periodic.
+            let lagBias = 0.75 + 0.25 * (Double(lag - minLag) / lagSpan)
             let score = corr * lagBias
             if score > bestScore {
                 bestScore = score
@@ -2293,13 +2449,22 @@ final class AudioEngineManager: ObservableObject {
     private let triggerPeriodEstimateStride: Int = 8
     private let triggerPeriodEstimateMaxSamples: Int = 2048
 
-    private func estimateFundamentalPeriodDecimated(samples: [Float], previous: Double?) -> Double? {
-        triggerPeriodEstimateCounter += 1
-        if let previous,
-           triggerPeriodEstimateCounter % max(triggerPeriodEstimateStride, 1) != 0 {
-            return previous
-        }
+    private func triggerPeriodEstimateStride(for previous: Double?) -> Int {
+        guard let previous, previous > 0 else { return 1 }
+        let hz = sampleRate / previous
+        if hz <= 30 { return 24 }
+        if hz <= 60 { return 18 }
+        if hz <= 120 { return 12 }
+        return triggerPeriodEstimateStride
+    }
 
+    private func shouldRefreshTriggerPeriodEstimate(previous: Double?) -> Bool {
+        guard previous != nil else { return true }
+        triggerPeriodEstimateCounter += 1
+        return triggerPeriodEstimateCounter % max(triggerPeriodEstimateStride(for: previous), 1) == 0
+    }
+
+    private func estimateFundamentalPeriodDecimated(samples: [Float], previous: Double?) -> Double? {
         let bounded: [Float]
         if samples.count > triggerPeriodEstimateMaxSamples {
             bounded = Array(samples.suffix(triggerPeriodEstimateMaxSamples))
@@ -2309,34 +2474,140 @@ final class AudioEngineManager: ObservableObject {
         return estimateFundamentalPeriod(samples: bounded, previous: previous)
     }
 
+    private func estimateFundamentalPeriodLowPassDecimated(samples: [Float], previous: Double?) -> Double? {
+        let bounded: [Float]
+        if samples.count > triggerPeriodEstimateMaxSamples {
+            bounded = Array(samples.suffix(triggerPeriodEstimateMaxSamples))
+        } else {
+            bounded = samples
+        }
+        guard bounded.count >= 64 else { return previous }
+
+        var filtered = bounded
+        var lpf = IntegerRCCascadeFilter(
+            kind: .lowpass,
+            sampleRate: max(sampleRate, 8_000),
+            cutoff: triggerAssistLowPassCutoff(previous: previous),
+            order: triggerAssistLowPassOrder
+        )
+        lpf.process(&filtered)
+        return estimateFundamentalPeriod(samples: filtered, previous: previous)
+    }
+
+    private func staggeredFundamentalPeriodCandidates(samples: [Float], previous: Double?) -> (raw: Double?, lowPass: Double?) {
+        // Alternate raw and low-pass estimators to avoid burst CPU every refresh stride.
+        let runRawNow = (triggerPeriodEstimatorPhase % 2 == 0)
+        triggerPeriodEstimatorPhase = (triggerPeriodEstimatorPhase + 1) % 2
+
+        if runRawNow {
+            let raw = estimateFundamentalPeriodDecimated(samples: samples, previous: previous)
+            if let raw { triggerLastRawPeriodCandidate = raw }
+        } else {
+            let lowPass = estimateFundamentalPeriodLowPassDecimated(samples: samples, previous: previous)
+            if let lowPass { triggerLastLowPassPeriodCandidate = lowPass }
+        }
+
+        return (triggerLastRawPeriodCandidate, triggerLastLowPassPeriodCandidate)
+    }
+
+    private func triggerAssistLowPassCutoff(previous: Double?) -> Double {
+        guard let previous, previous > 0 else { return triggerAssistLowPassCutoffHz }
+        let previousHz = sampleRate / previous
+        let adaptive = max(90.0, min(triggerAssistLowPassCutoffHz, previousHz * 4.0))
+        if previousHz <= triggerLowFrequencyPreferenceHz {
+            return min(adaptive, 180.0)
+        }
+        return adaptive
+    }
+
+    private func chooseFundamentalPeriodCandidate(raw: Double?, lowPass: Double?, previous: Double?, sampleRate: Double) -> Double? {
+        let raw = raw.flatMap { $0.isFinite ? $0 : nil }
+        let lowPass = lowPass.flatMap { $0.isFinite ? $0 : nil }
+
+        switch (raw, lowPass) {
+        case let (r?, l?):
+            guard let previous, previous > 0 else {
+                return r
+            }
+
+            let rawDrift = abs(r - previous) / max(previous, 1.0)
+            let lowPassDrift = abs(l - previous) / max(previous, 1.0)
+
+            if rawDrift <= lowPassDrift + 0.06 { return r }
+            if lowPassDrift + 0.12 < rawDrift { return l }
+            return r
+        case let (r?, nil):
+            return r
+        case let (nil, l?):
+            return l
+        default:
+            return previous
+        }
+    }
+
     private func chooseBestTriggerCrossing(
         _ crossings: [(index: Int, slope: Float)],
         samples: [Float],
         searchWindowStartSampleIndex: Int,
+        needed: Int,
         holdoffSamples: Int,
         preferredAnchor: Int,
         estimatedPeriod: Double?,
         triggerState: TriggerLockState
     ) -> Int? {
-        let scopedCrossings: [(index: Int, slope: Float)] = {
+        struct ScoredCrossing {
+            let index: Int
+            let score: Double
+            let predictionErrorRatio: Double
+        }
+
+        let predictionContext: (predictedLocal: Double, predictedGlobal: Double, period: Double, closestIndex: Int?)? = {
             guard let period = estimatedPeriod,
                   let last = triggerState.lastTriggerSampleIndex,
                   period > 1 else {
-                return crossings
+                return nil
             }
 
             let predictedLocal = (Double(last) + period) - Double(searchWindowStartSampleIndex)
             let neighborhood = max(period * triggerPredictionNeighborhoodRatio, 2.0)
             let filtered = crossings.filter { abs(Double($0.index) - predictedLocal) <= neighborhood }
+            let scoped = filtered.isEmpty ? crossings : filtered
+            let closestIndex = scoped.min { lhs, rhs in
+                abs(Double(lhs.index) - predictedLocal) < abs(Double(rhs.index) - predictedLocal)
+            }?.index
+            return (predictedLocal, Double(last) + period, period, closestIndex)
+        }()
+
+        let scopedCrossings: [(index: Int, slope: Float)] = {
+            guard let predictionContext else { return crossings }
+            let neighborhood = max(predictionContext.period * triggerPredictionNeighborhoodRatio, 2.0)
+            let filtered = crossings.filter { abs(Double($0.index) - predictionContext.predictedLocal) <= neighborhood }
             return filtered.isEmpty ? crossings : filtered
         }()
 
-        let maxAbsSlope = max(scopedCrossings.map { abs($0.slope) }.max() ?? 0, 1e-7)
-        var bestIndex: Int?
-        var bestScore = -Double.greatestFiniteMagnitude
-        let anchorRange = Double(max(1, samples.count - preferredAnchor))
+        let phaseLockedCrossings: [(index: Int, slope: Float)] = {
+            guard let period = estimatedPeriod,
+                  let last = triggerState.lastTriggerSampleIndex,
+                  period > 1 else {
+                return scopedCrossings
+            }
 
-        for crossing in scopedCrossings {
+            let minDelta = period * (1.0 - triggerMaxPredictionErrorRatio)
+            let maxDelta = period * (1.0 + triggerMaxPredictionErrorRatio)
+            let filtered = scopedCrossings.filter { crossing in
+                let globalIndex = searchWindowStartSampleIndex + crossing.index
+                let delta = Double(globalIndex - last)
+                return delta >= minDelta && delta <= maxDelta
+            }
+            return filtered.isEmpty ? scopedCrossings : filtered
+        }()
+
+        let maxAbsSlope = max(phaseLockedCrossings.map { abs($0.slope) }.max() ?? 0, 1e-7)
+        let anchorRange = Double(max(1, samples.count - preferredAnchor))
+        var scored: [ScoredCrossing] = []
+        scored.reserveCapacity(phaseLockedCrossings.count)
+
+        for crossing in phaseLockedCrossings {
             let globalIndex = searchWindowStartSampleIndex + crossing.index
             if holdoffSamples > 0,
                let last = triggerState.lastTriggerSampleIndex,
@@ -2346,15 +2617,32 @@ final class AudioEngineManager: ObservableObject {
 
             let slopeScore = Double(abs(crossing.slope) / maxAbsSlope)
             let anchorScore = 1.0 - min(abs(Double(crossing.index - preferredAnchor)) / anchorRange, 1.0)
+            let edgeConsistencyScore = localEdgeConsistencyScore(at: crossing.index, samples: samples, rising: triggerDirection == .rising)
 
             var predictionScore = 0.0
+            var predictionErrorRatio = 1.0
+            var halfCycleAliasPenalty = 0.0
+            var phaseContinuityScore = 0.0
             if let period = estimatedPeriod,
                let last = triggerState.lastTriggerSampleIndex,
                period > 1 {
+                let delta = Double(globalIndex - last)
                 let predicted = Double(last) + period
                 let error = abs(Double(globalIndex) - predicted)
                 let sigma = max(period * 0.35, 1.0)
                 predictionScore = exp(-(error * error) / (2.0 * sigma * sigma))
+                predictionErrorRatio = min(error / max(period, 1.0), 2.0)
+
+                let halfPeriod = period * 0.5
+                let halfCycleError = abs(delta - halfPeriod)
+                let halfCycleTolerance = max(period * triggerHalfCycleAliasToleranceRatio, 1.0)
+                if halfCycleError <= halfCycleTolerance {
+                    let closeness = 1.0 - min(halfCycleError / halfCycleTolerance, 1.0)
+                    halfCycleAliasPenalty = triggerHalfCycleAliasPenalty * closeness
+                }
+
+                let emaScaledSigma = max(period * max(0.06, triggerState.phaseErrorRatioEMA * 0.8), 1.0)
+                phaseContinuityScore = exp(-(error * error) / (2.0 * emaScaledSigma * emaScaledSigma))
             }
 
             let symmetryScore = halfWaveSymmetryScore(
@@ -2363,20 +2651,67 @@ final class AudioEngineManager: ObservableObject {
                 estimatedPeriod: estimatedPeriod
             )
 
+            let historyScore = triggerHistoryScore(
+                at: crossing.index,
+                samples: samples,
+                needed: needed,
+                preferredAnchor: preferredAnchor,
+                triggerState: triggerState
+            )
+
             let combined =
                 triggerSlopeWeight * slopeScore +
                 triggerPredictionWeight * predictionScore +
                 triggerSymmetryWeight * symmetryScore +
-                0.10 * anchorScore
+                triggerHistoryWeight * historyScore +
+                triggerEdgeConsistencyWeight * edgeConsistencyScore +
+                0.10 * anchorScore +
+                0.08 * phaseContinuityScore -
+                halfCycleAliasPenalty
 
-            if combined > bestScore {
-                bestScore = combined
-                bestIndex = crossing.index
+            scored.append(ScoredCrossing(index: crossing.index, score: combined, predictionErrorRatio: predictionErrorRatio))
+        }
+
+        guard !scored.isEmpty else {
+            return predictionContext?.closestIndex ?? phaseLockedCrossings.last?.index
+        }
+
+        scored.sort { lhs, rhs in
+            if lhs.score == rhs.score {
+                return lhs.predictionErrorRatio < rhs.predictionErrorRatio
+            }
+            return lhs.score > rhs.score
+        }
+
+        let best = scored[0]
+        let second = scored.count > 1 ? scored[1] : nil
+
+        if let predictionContext,
+           let predictedIndex = predictionContext.closestIndex,
+           let predictedCandidate = scored.first(where: { $0.index == predictedIndex }) {
+            let scoreGap = best.score - (second?.score ?? -Double.greatestFiniteMagnitude)
+            let isAmbiguous = scoreGap < triggerAmbiguousScoreMargin || best.score < triggerMinimumConfidenceForAcceptance
+            let predictionClearlyBetter = (best.predictionErrorRatio - predictedCandidate.predictionErrorRatio) > 0.08
+            let scorePenaltyForSticking = best.score - predictedCandidate.score
+
+            // For half-wave-symmetric PWM patterns, score ties are common; keep phase continuity unless a candidate is clearly better.
+            if isAmbiguous,
+               predictionClearlyBetter,
+               scorePenaltyForSticking < triggerPhaseStickinessMargin {
+                return predictedCandidate.index
             }
         }
 
-        if bestIndex != nil { return bestIndex }
-        return scopedCrossings.last?.index
+        if best.score >= triggerMinimumConfidenceForAcceptance {
+            return best.index
+        }
+
+        if let predictionContext,
+           let predictedIndex = predictionContext.closestIndex,
+           (second != nil ? (best.score - second!.score) : .greatestFiniteMagnitude) < triggerMinimumConfidenceMargin {
+            return predictedIndex
+        }
+        return best.index
     }
 
     private func reduceCrossingsForScoring(
@@ -2387,19 +2722,105 @@ final class AudioEngineManager: ObservableObject {
     ) -> [(index: Int, slope: Float)] {
         guard crossings.count > triggerMaxCrossingsToScore else { return crossings }
 
-        // If prediction is available, first keep points near the expected phase.
+        // If we have a stable period estimate, prefer candidates in the next full-cycle phase window.
         if let period = estimatedPeriod,
            let last = triggerState.lastTriggerSampleIndex,
            period > 1 {
-            let predictedLocal = (Double(last) + period) - Double(searchWindowStartSampleIndex)
-            let neighborhood = max(period * triggerPredictionNeighborhoodRatio * 1.5, 3.0)
-            let near = crossings.filter { abs(Double($0.index) - predictedLocal) <= neighborhood }
-            if near.count >= 4 {
-                return compactByStride(near, maxCount: triggerMaxCrossingsToScore)
+            let minDelta = period * (1.0 - triggerMaxPredictionErrorRatio)
+            let maxDelta = period * (1.0 + triggerMaxPredictionErrorRatio)
+            let phaseLocked = crossings.filter { crossing in
+                let globalIndex = searchWindowStartSampleIndex + crossing.index
+                let delta = Double(globalIndex - last)
+                return delta >= minDelta && delta <= maxDelta
+            }
+            if phaseLocked.count >= 4 {
+                return compactByStride(phaseLocked, maxCount: triggerMaxCrossingsToScore)
             }
         }
 
         return compactByStride(crossings, maxCount: triggerMaxCrossingsToScore)
+    }
+
+    private func localEdgeConsistencyScore(at crossing: Int, samples: [Float], rising: Bool) -> Double {
+        guard samples.count >= 3 else { return 0 }
+        let radius = max(1, triggerEdgeConsistencyRadius)
+        var before: Double = 0
+        var after: Double = 0
+        var beforeCount: Double = 0
+        var afterCount: Double = 0
+
+        for offset in 1...radius {
+            let left = crossing - offset
+            if left >= 0 {
+                before += Double(samples[left])
+                beforeCount += 1
+            }
+            let right = crossing + offset
+            if right < samples.count {
+                after += Double(samples[right])
+                afterCount += 1
+            }
+        }
+
+        guard beforeCount > 0, afterCount > 0 else { return 0 }
+        let leftMean = before / beforeCount
+        let rightMean = after / afterCount
+        let delta = rightMean - leftMean
+        let orientedDelta = rising ? delta : -delta
+        let normalized = orientedDelta / max(abs(leftMean) + abs(rightMean) + 1e-6, 1e-6)
+        return max(0, normalized)
+    }
+
+    private func triggerHistoryScore(at crossing: Int, samples: [Float], needed: Int, preferredAnchor: Int, triggerState: TriggerLockState) -> Double {
+        guard !triggerState.lastTriggerFingerprint.isEmpty else { return 0 }
+        let start = max(0, min(crossing - preferredAnchor, samples.count - needed))
+        guard let fingerprint = triggerFingerprint(samples: samples, start: start, length: needed) else { return 0 }
+        return fingerprintSimilarity(fingerprint, triggerState.lastTriggerFingerprint)
+    }
+
+    private func triggerFingerprint(samples: [Float], start: Int, length: Int) -> [Float]? {
+        let count = min(triggerHistoryFingerprintSamples, length)
+        guard count > 0, start >= 0, length > 0, start + length <= samples.count else { return nil }
+
+        let meanStep = Double(max(length - 1, 1)) / Double(max(count - 1, 1))
+        var values: [Double] = []
+        values.reserveCapacity(count)
+
+        var mean: Double = 0
+        for i in 0..<count {
+            let pos = start + min(length - 1, Int((Double(i) * meanStep).rounded()))
+            let value = Double(samples[pos])
+            values.append(value)
+            mean += value
+        }
+        mean /= Double(count)
+
+        var energy: Double = 0
+        var normalized: [Float] = []
+        normalized.reserveCapacity(count)
+        for value in values {
+            let centered = value - mean
+            energy += centered * centered
+            normalized.append(Float(centered))
+        }
+
+        let norm = sqrt(max(energy, 1e-18))
+        guard norm > 0 else { return nil }
+        for i in normalized.indices {
+            normalized[i] /= Float(norm)
+        }
+        return normalized
+    }
+
+    private func fingerprintSimilarity(_ lhs: [Float], _ rhs: [Float]) -> Double {
+        guard !lhs.isEmpty, !rhs.isEmpty else { return 0 }
+        let count = min(lhs.count, rhs.count)
+        guard count > 0 else { return 0 }
+        var dot: Double = 0
+        for i in 0..<count {
+            dot += Double(lhs[i]) * Double(rhs[i])
+        }
+        return min(max(dot, 0), 1)
     }
 
     private func compactByStride(_ crossings: [(index: Int, slope: Float)], maxCount: Int) -> [(index: Int, slope: Float)] {
@@ -2423,15 +2844,37 @@ final class AudioEngineManager: ObservableObject {
 
     private func halfWaveSymmetryScore(at crossing: Int, samples: [Float], estimatedPeriod: Double?) -> Double {
         guard let period = estimatedPeriod else { return 0 }
-        let half = max(Int(period * 0.5), 1)
-        let left = crossing - half
-        let right = crossing + half
-        guard left >= 0, right < samples.count else { return 0 }
-        let a = samples[left]
-        let b = samples[right]
-        let denom = abs(a) + abs(b) + 1e-6
-        let asym = abs(a + b) / denom
-        return 1.0 - Double(min(max(asym, 0), 1))
+        let half = max(Int(round(period * 0.5)), 1)
+        let radius = max(2, min(12, Int(round(period * 0.08))))
+        let leftStart = crossing - half - radius
+        let rightStart = crossing + half - radius
+        guard leftStart >= 0, rightStart >= 0,
+              leftStart + radius * 2 < samples.count,
+              rightStart + radius * 2 < samples.count else { return 0 }
+
+        var dot: Double = 0
+        var e0: Double = 0
+        var e1: Double = 0
+        for offset in 0..<(radius * 2 + 1) {
+            let a = Double(samples[leftStart + offset])
+            let b = Double(samples[rightStart + offset])
+            dot += a * (-b)
+            e0 += a * a
+            e1 += b * b
+        }
+
+        let denom = sqrt(max(e0 * e1, 1e-18))
+        guard denom > 0 else { return 0 }
+        return min(max(dot / denom, 0), 1)
+    }
+
+    static func stabilizedTriggerPeriod(previous: Double?, measured: Double, maxAcceptedJumpRatio: Double = 0.12) -> Double {
+        guard let previous, previous > 0 else { return measured }
+        let ratio = measured / previous
+        let minRatio = 1.0 - maxAcceptedJumpRatio
+        let maxRatio = 1.0 + maxAcceptedJumpRatio
+        guard ratio >= minRatio, ratio <= maxRatio else { return previous }
+        return previous * 0.82 + measured * 0.18
     }
 
     static func alignedTriggerWindow(
@@ -2440,7 +2883,8 @@ final class AudioEngineManager: ObservableObject {
         threshold: Float,
         direction: TriggerDirection,
         holdoffSamples: Int,
-        previousTriggerIndex: Int? = nil
+        previousTriggerIndex: Int? = nil,
+        sampleRate: Double = 1000
     ) -> ([Float], Int?) {
         guard enabled else { return (samples, previousTriggerIndex) }
         let manager = AudioEngineManager()
@@ -2448,7 +2892,7 @@ final class AudioEngineManager: ObservableObject {
         manager.triggerThreshold = threshold
         manager.triggerDirection = direction
         manager.triggerHoldoffMs = Double(holdoffSamples)
-        manager.sampleRate = 1000
+        manager.sampleRate = sampleRate
         var state = TriggerLockState(lastTriggerSampleIndex: previousTriggerIndex)
         let needed = max(samples.count / 2, 1)
         let result = manager.alignTriggeredWindow(

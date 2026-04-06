@@ -358,6 +358,15 @@ struct RecordingListView: View {
         let destinationRaw = ns.substring(with: m.range(at: 3))
         let destination = destinationRaw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trainNo.isEmpty, !destination.isEmpty else { return nil }
+
+        // Only keep prefixes that look like stable train identifiers:
+        // - pure digits with at least three digits (e.g. 113, 05063)
+        // - alpha-prefixed identifiers with at least three digits total (e.g. FS021)
+        // This avoids overmatching short ad-hoc strings such as `FS21`.
+        let digitCount = trainNo.unicodeScalars.reduce(into: 0) { partialResult, scalar in
+            if CharacterSet.decimalDigits.contains(scalar) { partialResult += 1 }
+        }
+        guard digitCount >= 3 else { return nil }
         
         // Exclude system default generated names like "录音 x" from matching
         if trainNo == "录音" { return nil }

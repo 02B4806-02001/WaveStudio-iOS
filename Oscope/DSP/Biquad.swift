@@ -70,6 +70,26 @@ enum BiquadDesign {
         return normalized(b0: b0, b1: b1, b2: b2, a0: a0, a1: a1, a2: a2)
     }
 
+    static func highShelf(sampleRate: Double, cutoffHz: Double, q: Double = 1.0, gainDb: Double) -> Biquad {
+        let sr = max(8_000.0, sampleRate)
+        let fc = min(max(1.0, cutoffHz), sr * 0.49)
+        let A = pow(10.0, gainDb / 40.0)
+        let w0 = 2.0 * Double.pi * (fc / sr)
+        let cosw0 = cos(w0)
+        let sinw0 = sin(w0)
+        let alpha = sinw0 / (2.0 * max(0.001, q))
+        let twoSqrtAAlpha = 2.0 * sqrt(A) * alpha
+
+        let b0 =    A * ((A + 1.0) + (A - 1.0) * cosw0 + twoSqrtAAlpha)
+        let b1 = -2.0 * A * ((A - 1.0) + (A + 1.0) * cosw0)
+        let b2 =    A * ((A + 1.0) + (A - 1.0) * cosw0 - twoSqrtAAlpha)
+        let a0 =         (A + 1.0) - (A - 1.0) * cosw0 + twoSqrtAAlpha
+        let a1 =    2.0 * ((A - 1.0) - (A + 1.0) * cosw0)
+        let a2 =         (A + 1.0) - (A - 1.0) * cosw0 - twoSqrtAAlpha
+
+        return normalized(b0: b0, b1: b1, b2: b2, a0: a0, a1: a1, a2: a2)
+    }
+
     private static func normalized(b0: Double, b1: Double, b2: Double, a0: Double, a1: Double, a2: Double) -> Biquad {
         let invA0 = 1.0 / a0
         var biquad = Biquad()

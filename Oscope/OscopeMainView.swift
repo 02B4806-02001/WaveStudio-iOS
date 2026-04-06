@@ -59,6 +59,7 @@ struct OscopeMainView: View {
     @State private var isImportedAudioPlaying: Bool = false
     @State private var importedAudioErrorText: String?
     @State private var importedAudioPlaybackTask: Task<Void, Never>?
+    @State private var importedAudioPlaybackToken = UUID()
 
     @State private var showRecordings: Bool = false
     @State private var showRecordingPanel: Bool = false
@@ -510,8 +511,7 @@ struct OscopeMainView: View {
                 }
             }
             .onDisappear {
-                importedAudioPlaybackTask?.cancel()
-                importedAudioPlaybackTask = nil
+                stopImportedAudioPlayback()
             }
     }
 
@@ -1308,9 +1308,9 @@ struct OscopeMainView: View {
     }
 
     private func startImportedAudioPlayback(_ url: URL) {
-        importedAudioPlaybackTask?.cancel()
-        importedAudioPlaybackTask = nil
-        audio.isExternalInputActive = false
+        stopImportedAudioPlayback()
+        let playbackToken = UUID()
+        importedAudioPlaybackToken = playbackToken
 
         let hasSecurityAccess = url.startAccessingSecurityScopedResource()
 
@@ -1321,7 +1321,7 @@ struct OscopeMainView: View {
         importedAudioErrorText = nil
         isImportedAudioPlaying = false
 
-        importedAudioPlaybackTask = Task {
+        importedAudioPlaybackTask = Task { [playbackToken] in
             defer {
                 if hasSecurityAccess {
                     url.stopAccessingSecurityScopedResource()
@@ -1329,10 +1329,13 @@ struct OscopeMainView: View {
             }
             do {
                 let source = try AudioFileInputSource(url: url, outputSampleRate: audio.sampleRate)
+                defer { source.stop() }
 
                 try source.start()
+                guard !Task.isCancelled, importedAudioPlaybackToken == playbackToken else { return }
 
                 await MainActor.run {
+                    guard importedAudioPlaybackToken == playbackToken else { return }
                     importedAudioDurationSeconds = source.totalDurationSeconds
                     isImportedAudioPlaying = true
                     audio.isExternalInputActive = true
@@ -1343,35 +1346,49 @@ struct OscopeMainView: View {
                         try? await Task.sleep(nanoseconds: 2_000_000)
                         continue
                     }
-                    
+
                     while !audio.isReadyForExternalSamples(frameCount: chunk.count) && !Task.isCancelled {
                         try? await Task.sleep(nanoseconds: 2_000_000) // Sleep 2ms
                     }
-                    
+
+                    guard !Task.isCancelled, importedAudioPlaybackToken == playbackToken else { break }
+
                     audio.feedExternalSamples(chunk)
 
                     let state = source.playbackState
                     await MainActor.run {
+                        guard importedAudioPlaybackToken == playbackToken else { return }
                         importedAudioPositionSeconds = state.positionSeconds
                         importedAudioDurationSeconds = state.durationSeconds
                         isImportedAudioPlaying = state.isPlaying
                     }
                 }
 
-                source.stop()
                 await MainActor.run {
+                    guard importedAudioPlaybackToken == playbackToken else { return }
                     importedAudioPositionSeconds = importedAudioDurationSeconds
                     isImportedAudioPlaying = false
                     audio.isExternalInputActive = false
+                    importedAudioPlaybackTask = nil
                 }
             } catch {
                 await MainActor.run {
+                    guard importedAudioPlaybackToken == playbackToken else { return }
                     importedAudioErrorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                     isImportedAudioPlaying = false
                     audio.isExternalInputActive = false
+                    importedAudioPlaybackTask = nil
                 }
             }
         }
+    }
+
+    private func stopImportedAudioPlayback() {
+        importedAudioPlaybackToken = UUID()
+        importedAudioPlaybackTask?.cancel()
+        importedAudioPlaybackTask = nil
+        audio.isExternalInputActive = false
+        isImportedAudioPlaying = false
     }
 }
 
