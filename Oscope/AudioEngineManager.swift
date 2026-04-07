@@ -9,6 +9,15 @@ final class AudioEngineManager: ObservableObject {
     private static let filteredGainDefaultSliderValue: Double = log(1.0 / filteredGainMinMultiplier) / log(filteredGainMaxMultiplier / filteredGainMinMultiplier)
     private static let filteredGainSnapRange: ClosedRange<Double> = 0.9...1.1
 
+    private let triggerRenderRefineMaxOffsetRatio: Double = 0.10
+    private let triggerRenderRefineMaxOffsetSamples: Int = 18
+    private let triggerRenderRefineMinOffsetSamples: Int = 3
+    private let triggerRenderRefineSearchPadSamples: Int = 4
+    private let triggerRenderRefineOffsetAlpha: Double = 0.12
+    private let triggerRenderRefineOffsetDecay: Double = 0.92
+    private let triggerRenderRefineDeadbandSamples: Double = 0.75
+    private let triggerRenderRefinePreferZeroThreshold: Bool = true
+
     // External playback
     @Published var isExternalInputActive: Bool = false {
         didSet {
@@ -2132,12 +2141,14 @@ final class AudioEngineManager: ObservableObject {
         var estimatedPeriodSamples: Double?
         var lastTriggerFingerprint: [Float] = []
         var phaseErrorRatioEMA: Double = 0
+        var conditionedToRenderOffsetEMA: Double = 0
         mutating func reset() {
             lastTriggerSampleIndex = nil
             smoothedPreviousSample = 0
             estimatedPeriodSamples = nil
             lastTriggerFingerprint = []
             phaseErrorRatioEMA = 0
+            conditionedToRenderOffsetEMA = 0
         }
     }
 
@@ -2228,7 +2239,7 @@ final class AudioEngineManager: ObservableObject {
                         measured: measuredPeriod,
                         maxAcceptedJumpRatio: triggerMaxAcceptedPeriodJumpRatio
                     )
-                    triggerState.estimatedPeriodSamples = estimatedPeriod
+                    triggerState.estimatedPeriodSamples = measuredPeriod
                 } else {
                     estimatedPeriod = triggerState.estimatedPeriodSamples
                 }
@@ -2310,6 +2321,19 @@ final class AudioEngineManager: ObservableObject {
             triggerState: triggerState
         )
         guard let chosenCrossing else { return nil }
+
+        let extractionCrossing: Int = {
+            guard triggerSourceMode == .conditioned, renderSamples != nil else { return chosenCrossing }
+            let refined = refineRenderCrossingFromConditionedTrigger(
+                detectedCrossing: chosenCrossing,
+                renderSamples: extractionSamples,
+                estimatedPeriod: estimatedPeriod,
+                triggerState: &triggerState,
+                isRising: isRising
+            )
+            return refined
+        }()
+
         let globalChosenIndex = searchWindowStartSampleIndex + chosenCrossing
         if let period = estimatedPeriod,
            let last = triggerState.lastTriggerSampleIndex,
@@ -2320,13 +2344,129 @@ final class AudioEngineManager: ObservableObject {
                 phaseErrorRatio * triggerPhaseErrorEmaAlpha
         }
         triggerState.lastTriggerSampleIndex = globalChosenIndex
-        let aligned = extractLinearWindow(samples: extractionSamples, crossingIndex: chosenCrossing, preferredAnchor: preferredAnchor, needed: needed)
+        let aligned = extractLinearWindow(samples: extractionSamples, crossingIndex: extractionCrossing, preferredAnchor: preferredAnchor, needed: needed)
         let triggerAligned = extractLinearWindow(samples: samples, crossingIndex: chosenCrossing, preferredAnchor: preferredAnchor, needed: needed)
         if let fingerprint = triggerFingerprint(samples: triggerAligned.0, start: 0, length: triggerAligned.0.count) {
             triggerState.lastTriggerFingerprint = fingerprint
         }
         return aligned
     }
+
+    private func refineRenderCrossingFromConditionedTrigger(
+        detectedCrossing: Int,
+        renderSamples: [Float],
+        estimatedPeriod: Double?,
+        triggerState: inout TriggerLockState,
+        isRising: Bool
+    ) -> Int {
+        guard renderSamples.count >= 3 else { return detectedCrossing }
+
+        // If period lock is currently unstable, do not apply refinement to avoid disturbing lock recovery.
+        if triggerState.phaseErrorRatioEMA > 0.30 {
+            triggerState.conditionedToRenderOffsetEMA *= triggerRenderRefineOffsetDecay
+            return detectedCrossing
+        }
+
+        let adaptiveThreshold = adaptiveTriggerThreshold(for: renderSamples)
+        let renderThreshold: Float = triggerRenderRefinePreferZeroThreshold ? 0.0 : adaptiveThreshold
+        let period = estimatedPeriod ?? triggerState.estimatedPeriodSamples ?? 80.0
+        let periodBound = Int((period * triggerRenderRefineMaxOffsetRatio).rounded())
+        let maxOffset = min(
+            max(triggerRenderRefineMinOffsetSamples, periodBound),
+            triggerRenderRefineMaxOffsetSamples
+        )
+        let searchRadius = maxOffset + triggerRenderRefineSearchPadSamples
+
+        let clampedEMA = max(min(triggerState.conditionedToRenderOffsetEMA, Double(maxOffset)), -Double(maxOffset))
+        let predicted = Double(detectedCrossing) + clampedEMA
+        let lower = max(1, Int(floor(predicted)) - searchRadius)
+        let upper = min(renderSamples.count - 1, Int(ceil(predicted)) + searchRadius)
+        guard lower < upper else {
+            triggerState.conditionedToRenderOffsetEMA *= triggerRenderRefineOffsetDecay
+            return detectedCrossing
+        }
+
+        var bestIndex: Int?
+        var bestScore = -Double.greatestFiniteMagnitude
+        var maxAbsSlope: Float = 1e-6
+
+        for i in lower...upper {
+            if abs(i - detectedCrossing) > maxOffset { continue }
+            let slope = renderSamples[i] - renderSamples[i - 1]
+            maxAbsSlope = max(maxAbsSlope, abs(slope))
+        }
+
+        for i in lower...upper {
+            if abs(i - detectedCrossing) > maxOffset { continue }
+            let prev = renderSamples[i - 1]
+            let curr = renderSamples[i]
+            let slope = curr - prev
+
+            let edgePass: Bool
+            if isRising {
+                edgePass = (slope > 0) && (prev < renderThreshold) && (curr >= renderThreshold)
+            } else {
+                edgePass = (slope < 0) && (prev > renderThreshold) && (curr <= renderThreshold)
+            }
+            if !edgePass { continue }
+
+            let distanceToPredicted = abs(Double(i) - predicted)
+            let distanceToDetected = abs(Double(i - detectedCrossing))
+            let slopeScore = Double(abs(slope) / maxAbsSlope)
+            let score =
+                (1.0 - min(distanceToPredicted / Double(max(searchRadius, 1)), 1.0)) +
+                0.30 * (1.0 - min(distanceToDetected / Double(max(maxOffset, 1)), 1.0)) +
+                0.15 * slopeScore
+
+            if score > bestScore {
+                bestScore = score
+                bestIndex = i
+            }
+        }
+
+        // Fallback: if threshold crossing is unavailable, use nearest strong oriented slope.
+        if bestIndex == nil {
+            for i in lower...upper {
+                if abs(i - detectedCrossing) > maxOffset { continue }
+                let slope = renderSamples[i] - renderSamples[i - 1]
+                if isRising, slope <= 0 { continue }
+                if !isRising, slope >= 0 { continue }
+
+                let distanceToPredicted = abs(Double(i) - predicted)
+                let distanceToDetected = abs(Double(i - detectedCrossing))
+                let slopeScore = Double(abs(slope) / maxAbsSlope)
+                let score =
+                    0.80 * (1.0 - min(distanceToPredicted / Double(max(searchRadius, 1)), 1.0)) +
+                    0.35 * (1.0 - min(distanceToDetected / Double(max(maxOffset, 1)), 1.0)) +
+                    0.22 * slopeScore
+
+                if score > bestScore {
+                    bestScore = score
+                    bestIndex = i
+                }
+            }
+        }
+
+        guard let refined = bestIndex else {
+            triggerState.conditionedToRenderOffsetEMA *= triggerRenderRefineOffsetDecay
+            return detectedCrossing
+        }
+
+        let measuredOffset = Double(refined - detectedCrossing)
+        let clampedMeasuredOffset = max(min(measuredOffset, Double(maxOffset)), -Double(maxOffset))
+        triggerState.conditionedToRenderOffsetEMA =
+            triggerState.conditionedToRenderOffsetEMA * (1.0 - triggerRenderRefineOffsetAlpha) +
+            clampedMeasuredOffset * triggerRenderRefineOffsetAlpha
+
+        // Keep tiny dithering from flipping between neighboring crossings.
+        if abs(Double(refined) - predicted) <= triggerRenderRefineDeadbandSamples {
+            let locked = Int(predicted.rounded())
+            return max(1, min(renderSamples.count - 1, locked))
+        }
+        return refined
+    }
+
+    // MARK: - Trigger detection
 
     private func triggerDetectionSamples(from samples: [Float]) -> [Float] {
         guard triggerSourceMode == .conditioned else { return samples }

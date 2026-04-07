@@ -59,13 +59,12 @@ struct OscopeMainView: View {
     @State private var isImportedAudioPlaying: Bool = false
     @State private var importedAudioErrorText: String?
     @State private var importedAudioPlaybackTask: Task<Void, Never>?
-    @State private var importedAudioPlaybackToken = UUID()
+    @State private var importedAudioPlaybackSessionID: UUID = UUID()
 
     @State private var showRecordings: Bool = false
     @State private var showRecordingPanel: Bool = false
     @State private var recordingButtonFrame: CGRect = .zero
     @State private var filteredSampleConsumerID: UUID?
-    @State private var videoPermissionDeniedAlert = false
     @State private var isClosingVideoRecorder = false
     @State private var showFullscreenWaveform: Bool = false
 
@@ -87,6 +86,7 @@ struct OscopeMainView: View {
     // 新增：波形显示设置展开状态
     @State private var showWaveformControls: Bool = false
     @State private var triggerEnabled: Bool = false
+    @State private var triggerSourceMode: AudioEngineManager.TriggerSourceMode = .output
 
     // Waveform Gesture State
     @State private var dragStartTimeSlider: Double?
@@ -424,6 +424,8 @@ struct OscopeMainView: View {
                 audio.filteredAmpScale = filteredAmpScale
                 audio.filteredGainSliderValue = 0.13082402064781276
                 audio.triggerEnabled = triggerEnabled
+                triggerSourceMode = audio.triggerSourceMode
+                audio.triggerSourceMode = triggerSourceMode
 
                 audio.lowPassEnabled = true
                 audio.highPassEnabled = true
@@ -493,6 +495,9 @@ struct OscopeMainView: View {
                 audio.triggerEnabled = newValue
                 if !newValue { audio.resetTrigger() }
             }
+            .onChange(of: triggerSourceMode) { _, newValue in
+                audio.triggerSourceMode = newValue
+            }
     }
 
     fileprivate func applyImporterModifiers<V: View>(to view: V) -> some View {
@@ -511,7 +516,10 @@ struct OscopeMainView: View {
                 }
             }
             .onDisappear {
-                stopImportedAudioPlayback()
+                importedAudioPlaybackTask?.cancel()
+                importedAudioPlaybackTask = nil
+                importedAudioPlaybackSessionID = UUID()
+                audio.isExternalInputActive = false
             }
     }
 
@@ -631,6 +639,13 @@ struct OscopeMainView: View {
                         .buttonStyle(mainControlButtonStyle)
                         .controlSize(.small)
                     }
+
+                    Picker("Trigger触发信号", selection: $triggerSourceMode) {
+                        ForEach(AudioEngineManager.TriggerSourceMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
 
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
@@ -1308,9 +1323,12 @@ struct OscopeMainView: View {
     }
 
     private func startImportedAudioPlayback(_ url: URL) {
-        stopImportedAudioPlayback()
-        let playbackToken = UUID()
-        importedAudioPlaybackToken = playbackToken
+        let sessionID = UUID()
+        importedAudioPlaybackSessionID = sessionID
+
+        importedAudioPlaybackTask?.cancel()
+        importedAudioPlaybackTask = nil
+        audio.isExternalInputActive = false
 
         let hasSecurityAccess = url.startAccessingSecurityScopedResource()
 
@@ -1321,75 +1339,83 @@ struct OscopeMainView: View {
         importedAudioErrorText = nil
         isImportedAudioPlaying = false
 
-        importedAudioPlaybackTask = Task { [playbackToken] in
+        importedAudioPlaybackTask = Task {
             defer {
                 if hasSecurityAccess {
                     url.stopAccessingSecurityScopedResource()
                 }
             }
+
+            @Sendable func isCurrentSession() async -> Bool {
+                await MainActor.run { importedAudioPlaybackSessionID == sessionID }
+            }
+
             do {
                 let source = try AudioFileInputSource(url: url, outputSampleRate: audio.sampleRate)
-                defer { source.stop() }
-
                 try source.start()
-                guard !Task.isCancelled, importedAudioPlaybackToken == playbackToken else { return }
+
+                guard await isCurrentSession(), !Task.isCancelled else {
+                    source.stop()
+                    return
+                }
 
                 await MainActor.run {
-                    guard importedAudioPlaybackToken == playbackToken else { return }
+                    guard importedAudioPlaybackSessionID == sessionID else { return }
                     importedAudioDurationSeconds = source.totalDurationSeconds
                     isImportedAudioPlaying = true
                     audio.isExternalInputActive = true
                 }
 
                 while !Task.isCancelled, let chunk = source.pullMonoSamples(maxFrames: 1024) {
+                    guard await isCurrentSession() else {
+                        source.stop()
+                        return
+                    }
+
                     if chunk.isEmpty {
                         try? await Task.sleep(nanoseconds: 2_000_000)
                         continue
                     }
 
                     while !audio.isReadyForExternalSamples(frameCount: chunk.count) && !Task.isCancelled {
-                        try? await Task.sleep(nanoseconds: 2_000_000) // Sleep 2ms
+                        try? await Task.sleep(nanoseconds: 2_000_000)
                     }
 
-                    guard !Task.isCancelled, importedAudioPlaybackToken == playbackToken else { break }
+                    guard await isCurrentSession(), !Task.isCancelled else {
+                        source.stop()
+                        return
+                    }
 
                     audio.feedExternalSamples(chunk)
 
                     let state = source.playbackState
                     await MainActor.run {
-                        guard importedAudioPlaybackToken == playbackToken else { return }
+                        guard importedAudioPlaybackSessionID == sessionID else { return }
                         importedAudioPositionSeconds = state.positionSeconds
                         importedAudioDurationSeconds = state.durationSeconds
                         isImportedAudioPlaying = state.isPlaying
                     }
                 }
 
+                source.stop()
                 await MainActor.run {
-                    guard importedAudioPlaybackToken == playbackToken else { return }
+                    guard importedAudioPlaybackSessionID == sessionID else { return }
                     importedAudioPositionSeconds = importedAudioDurationSeconds
                     isImportedAudioPlaying = false
                     audio.isExternalInputActive = false
-                    importedAudioPlaybackTask = nil
                 }
             } catch {
                 await MainActor.run {
-                    guard importedAudioPlaybackToken == playbackToken else { return }
+                    guard importedAudioPlaybackSessionID == sessionID else { return }
                     importedAudioErrorText = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                     isImportedAudioPlaying = false
                     audio.isExternalInputActive = false
-                    importedAudioPlaybackTask = nil
                 }
             }
         }
     }
 
-    private func stopImportedAudioPlayback() {
-        importedAudioPlaybackToken = UUID()
-        importedAudioPlaybackTask?.cancel()
-        importedAudioPlaybackTask = nil
-        audio.isExternalInputActive = false
-        isImportedAudioPlaying = false
-    }
+    // ...existing code...
 }
 
 private struct EQStatusButtonLabel: View {
