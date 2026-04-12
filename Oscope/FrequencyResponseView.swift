@@ -1,12 +1,16 @@
 import SwiftUI
 
-/// Frequency response plot for EQ (magnitude in dB vs frequency in Hz).
+/// Frequency response plot (magnitude in dB vs frequency in Hz).
 ///
 /// - `frequenciesHz`: log-spaced x samples (20..20k typically)
-/// - `magnitudes`: linear magnitude (1.0 = 0 dB)
+/// - `eqMagnitudes`: EQ-only linear magnitude (1.0 = 0 dB)
+/// - `filterMagnitudes`: HP/LP-only linear magnitude
+/// - `totalMagnitudes`: combined linear magnitude
 struct FrequencyResponseView: View {
     let frequenciesHz: [Double]
-    let magnitudes: [Double]
+    let eqMagnitudes: [Double]
+    let filterMagnitudes: [Double]
+    let totalMagnitudes: [Double]
     let minDb: Double
     let maxDb: Double
 
@@ -21,7 +25,7 @@ struct FrequencyResponseView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("EQ 频响")
+            Text("频响 (EQ + 高/低通)")
                 .font(.headline)
 
             GeometryReader { _ in
@@ -54,10 +58,10 @@ struct FrequencyResponseView: View {
                             }
 
                             // Grid
-                            // Keep 0 dB highlighted, and include ±32 dB ticks when the visible range extends that far.
-                            var gridDb: [Double] = [-30, -15, 0, 15, 30]
-                            if minDb <= -31.5 { gridDb.insert(-32, at: 0) }
-                            if maxDb >= 31.5 { gridDb.append(32) }
+                            // Keep 0 dB highlighted, and include ±40 dB ticks when the visible range extends that far.
+                            var gridDb: [Double] = [-40, -30, -15, 0, 15, 30, 40]
+                            if minDb > -39.5 { gridDb.removeFirst() }
+                            if maxDb < 39.5 { gridDb.removeLast() }
 
                             for g in gridDb {
                                 let t = clamp((g - minDb) / (maxDb - minDb), 0, 1)
@@ -78,21 +82,25 @@ struct FrequencyResponseView: View {
                                 ctx.stroke(path, with: .color(Color.secondary.opacity(0.12)), lineWidth: 0.7)
                             }
 
-                            // Response curve
-                            let n = min(frequenciesHz.count, magnitudes.count)
-                            if n >= 2 {
+                            func strokeCurve(_ magnitudes: [Double], color: Color, lineWidth: CGFloat, dash: [CGFloat] = []) {
+                                let n = min(frequenciesHz.count, magnitudes.count)
+                                guard n >= 2 else { return }
                                 var curve = Path()
                                 curve.move(to: CGPoint(x: xPos(frequenciesHz[0]), y: yPos(magnitudes[0])))
                                 for i in 1..<n {
                                     curve.addLine(to: CGPoint(x: xPos(frequenciesHz[i]), y: yPos(magnitudes[i])))
                                 }
-
                                 ctx.stroke(
                                     curve,
-                                    with: .color(Color.accentColor),
-                                    style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round)
+                                    with: .color(color),
+                                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round, dash: dash)
                                 )
                             }
+
+                            // EQ-only (dashed), filter-only (dashed), and combined (main) curves.
+                            strokeCurve(eqMagnitudes, color: Color.blue.opacity(0.8), lineWidth: 1.2, dash: [4, 3])
+                            strokeCurve(filterMagnitudes, color: Color.orange.opacity(0.9), lineWidth: 1.1, dash: [3, 3])
+                            strokeCurve(totalMagnitudes, color: Color.accentColor, lineWidth: 2.1)
                         }
                     }
             }

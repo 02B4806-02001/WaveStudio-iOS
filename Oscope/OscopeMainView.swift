@@ -15,7 +15,7 @@ struct OscopeMainView: View {
     private let showsTopDebugInfo = false
     private let mainControlButtonStyle = OscopeFlatButtonStyle()
     private let mainProminentControlButtonStyle = OscopeFlatButtonStyle(variant: .active)
-    private let filteredGainDisplayMinMultiplier: Double = 0.5
+    private let filteredGainDisplayMinMultiplier: Double = 0.3
 
     @State private var windowMs: Double = 20
     @State private var timeSliderValue: Double = 0.0
@@ -165,7 +165,7 @@ struct OscopeMainView: View {
     private var mainContent: some View {
         VStack(spacing: 12) {
             HStack {
-                Text("WaveStudio v0.9.2")
+                Text("WaveStudio v0.10.0")
                     .font(.title3.weight(.semibold).monospaced())
                 Spacer()
 
@@ -422,7 +422,7 @@ struct OscopeMainView: View {
                 audio.windowMs = windowMs
                 audio.ampScale = ampScale
                 audio.filteredAmpScale = filteredAmpScale
-                audio.filteredGainSliderValue = 0.13082402064781276
+                audio.resetFilteredGainDb()
                 audio.triggerEnabled = triggerEnabled
                 triggerSourceMode = audio.triggerSourceMode
                 audio.triggerSourceMode = triggerSourceMode
@@ -960,9 +960,11 @@ struct OscopeMainView: View {
 
                     FrequencyResponseView(
                         frequenciesHz: audio.eqResponseFrequenciesHz,
-                        magnitudes: audio.eqResponseMagnitudes,
-                        minDb: -32,
-                        maxDb: 32
+                        eqMagnitudes: audio.eqResponseMagnitudes,
+                        filterMagnitudes: audio.filterResponseMagnitudes,
+                        totalMagnitudes: audio.totalResponseMagnitudes,
+                        minDb: -40,
+                        maxDb: 40
                     )
                     .opacity(audio.eqEnabled ? 1.0 : 0.55)
 
@@ -1076,12 +1078,13 @@ struct OscopeMainView: View {
     // MARK: - Gain display
 
     private func filteredGainDisplayStep(for multiplier: Double) -> Double {
-        if multiplier < 5.0 { return 0.1 }
-        if multiplier < 10.0 { return 0.2 }
-        if multiplier < 20.0 { return 0.5 }
-        if multiplier < 50.0 { return 1.0 }
-        if multiplier < 75.0 { return 2.0 }
-        return 5.0
+        if multiplier < 2.00 { return 0.05 }
+        if multiplier < 5.00 { return 0.10 }
+        if multiplier < 10.0 { return 0.20 }
+        if multiplier < 20.0 { return 0.50 }
+        if multiplier < 40.0 { return 1.00 }
+        if multiplier < 75.0 { return 2.00 }
+        return 5.00
     }
 
     private func clampedFilteredGainMultiplier(_ multiplier: Double) -> Double {
@@ -1089,13 +1092,14 @@ struct OscopeMainView: View {
         let step = filteredGainDisplayStep(for: value)
         let scaled = value / step
         let snapped = roundUpOnlyWhenFracAtLeast08(scaled) * step
-        let decimals: Double = step < 1.0 ? 10.0 : 1.0
+        let decimals: Double = value < 10.0 ? 100.0 : 1.0
         return (snapped * decimals).rounded() / decimals
     }
 
     private func formattedFilteredGainMultiplier(_ multiplier: Double) -> String {
         let clamped = clampedFilteredGainMultiplier(multiplier)
-        return String(format: "%.1fx", clamped)
+        let displayValue = min(clamped, 99.9)
+        return displayValue < 10.0 ? String(format: "%.2fx", displayValue) : String(format: "%.1fx", displayValue)
     }
 
     private func lowPassWarp(_ t: Double) -> Double {

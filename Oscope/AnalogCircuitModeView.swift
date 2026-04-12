@@ -38,17 +38,7 @@ struct AnalogCircuitModeView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             
             HStack(alignment: .top, spacing: 0) {
-                // Low Pass Group
                 VStack(spacing: 10) {
-                    HStack(spacing: 0) {
-                        Text("低通等效: ")
-                        SmoothedValueText(equivalentLPHz) { value in
-                            formatHz(value)
-                        }
-                    }
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    
                     HStack(spacing: 10) {
                         // LP 1nF (Knob 1)
                         VStack {
@@ -94,17 +84,7 @@ struct AnalogCircuitModeView: View {
                 Spacer()
                     .frame(width: 30) // Explicit separation
                 
-                // High Pass Group
                 VStack(spacing: 10) {
-                    HStack(spacing: 0) {
-                        Text("高通等效: ")
-                        SmoothedValueText(equivalentHPHz) { value in
-                            formatHz(value)
-                        }
-                    }
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        
                     HStack(spacing: 10) {
                         // HP 33nF (Knob 3)
                         VStack {

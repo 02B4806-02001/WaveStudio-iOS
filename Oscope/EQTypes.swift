@@ -41,8 +41,8 @@ func oscopeEQ_GainDbFromSlider(_ v: Double) -> Double {
     // Symmetric non-linear mapping with 0 dB at the middle (0.5).
     // We want:
     // - v = 0.5 -> 0 dB
-    // - v = 0.0 -> -32 dB
-    // - v = 1.0 -> +32 dB
+    // - v = 0.0 -> -40 dB
+    // - v = 1.0 -> +40 dB
     // And more resolution near 0 dB.
     let x = min(max(v, 0.0), 1.0)
     let t = 2.0 * x - 1.0          // [-1, +1]
@@ -53,14 +53,14 @@ func oscopeEQ_GainDbFromSlider(_ v: Double) -> Double {
     let gamma = 2.2
     let shaped = pow(a, gamma)     // [0, 1]
 
-    return sign * 32.0 * shaped
+    return sign * 40.0 * shaped
 }
 
 func oscopeEQ_GainSliderFromDb(_ db: Double) -> Double {
     // Inverse of oscopeEQ_GainDbFromSlider
-    let clamped = min(max(db, -32.0), 32.0)
+    let clamped = min(max(db, -40.0), 40.0)
     let sign = (clamped >= 0) ? 1.0 : -1.0
-    let a = abs(clamped) / 32.0
+    let a = abs(clamped) / 40.0
 
     let gamma = 2.2
     let inv = pow(a, 1.0 / gamma)

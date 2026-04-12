@@ -4,10 +4,10 @@ import os
 
 final class AudioEngineManager: ObservableObject {
     // Published state for UI
-    private static let filteredGainMinMultiplier: Double = 0.5
+    private static let filteredGainMinMultiplier: Double = 0.3
     private static let filteredGainMaxMultiplier: Double = 100.0
     private static let filteredGainDefaultSliderValue: Double = log(1.0 / filteredGainMinMultiplier) / log(filteredGainMaxMultiplier / filteredGainMinMultiplier)
-    private static let filteredGainSnapRange: ClosedRange<Double> = 0.9...1.1
+    private static let filteredGainSnapRange: ClosedRange<Double> = 0.95...1.05
 
     private let triggerRenderRefineMaxOffsetRatio: Double = 0.10
     private let triggerRenderRefineMaxOffsetSamples: Int = 18
@@ -17,6 +17,105 @@ final class AudioEngineManager: ObservableObject {
     private let triggerRenderRefineOffsetDecay: Double = 0.92
     private let triggerRenderRefineDeadbandSamples: Double = 0.75
     private let triggerRenderRefinePreferZeroThreshold: Bool = true
+
+    // Add filter and total response snapshots so EQ graph can overlay HP/LP response on top of EQ response, and refresh the graph when filter settings change.
+    private func rebuildEQResponseAsync() {
+        ringQueue.async { [weak self] in
+            guard let self else { return }
+            let (freqs, eqMags, filterMags, totalMags) = self.buildEQResponseSnapshot(sampleRate: max(self.sampleRate, 8_000))
+            DispatchQueue.main.async {
+                self.eqResponseFrequenciesHz = freqs
+                self.eqResponseMagnitudes = eqMags
+                self.filterResponseMagnitudes = filterMags
+                self.totalResponseMagnitudes = totalMags
+            }
+        }
+    }
+
+    private func buildEQResponseSnapshot(sampleRate: Double) -> ([Double], [Double], [Double], [Double]) {
+        let sr = max(sampleRate, 8_000)
+        let freqs = Self.defaultEQResponseFrequencies()
+        let eqMags: [Double]
+        if eqEnabled {
+            let tmp = ParametricEQ(sampleRate: sr, bands: eqBands)
+            eqMags = tmp.magnitudeResponse(frequenciesHz: freqs)
+        } else {
+            eqMags = Array(repeating: 1.0, count: freqs.count)
+        }
+
+        let filterMags = filterMagnitudeResponseSnapshot(frequenciesHz: freqs, sampleRate: sr)
+        let totalMags = zip(eqMags, filterMags).map { max($0 * $1, 1e-9) }
+        return (freqs, eqMags, filterMags, totalMags)
+    }
+
+    private func rebuildEQResponseImmediately(sampleRate: Double? = nil) {
+        let (freqs, eqMags, filterMags, totalMags) = buildEQResponseSnapshot(sampleRate: sampleRate ?? self.sampleRate)
+        eqResponseFrequenciesHz = freqs
+        eqResponseMagnitudes = eqMags
+        filterResponseMagnitudes = filterMags
+        totalResponseMagnitudes = totalMags
+    }
+
+    private func filterMagnitudeResponseSnapshot(frequenciesHz: [Double], sampleRate: Double) -> [Double] {
+        let sr = max(sampleRate, 8_000)
+
+        let eqLinkedCutoff = (eqLinkedLowPassEnabled ? eqLinkedLowPassCutoffHz : 25_000.0)
+        let effectiveLpMain = min(lowPassCutoffHz, eqLinkedCutoff)
+        var lpCutoffs = [effectiveLpMain]
+        lpCutoffs.append(contentsOf: lowPassExtraCutoffs)
+
+        var hpCutoffs = [highPassCutoffHz]
+        hpCutoffs.append(contentsOf: highPassExtraCutoffs)
+
+        let lpEnabledEffective = lowPassEnabled || (eqLinkedLowPassEnabled && eqLinkedCutoff < 25_000.0)
+        let lpOrderEffective = max(lowPassOrder, 0)
+        let hpOrderEffective = max(highPassOrder, 0)
+
+        return frequenciesHz.map { f in
+            let safeF = min(max(f, 1.0), sr * 0.49)
+            let omega = 2.0 * Double.pi * (safeF / sr)
+            var mag = 1.0
+
+            if lpEnabledEffective, lpOrderEffective > 0 {
+                for stage in 0..<lpOrderEffective {
+                    let cutoff = (stage < lpCutoffs.count) ? lpCutoffs[stage] : (lpCutoffs.last ?? effectiveLpMain)
+                    mag *= onePoleMagnitude(kind: .lowpass, cutoffHz: cutoff, sampleRate: sr, omega: omega)
+                }
+            }
+
+            if highPassEnabled, hpOrderEffective > 0 {
+                for stage in 0..<hpOrderEffective {
+                    let cutoff = (stage < hpCutoffs.count) ? hpCutoffs[stage] : (hpCutoffs.last ?? highPassCutoffHz)
+                    mag *= onePoleMagnitude(kind: .highpass, cutoffHz: cutoff, sampleRate: sr, omega: omega)
+                }
+            }
+
+            return max(mag, 1e-9)
+        }
+    }
+
+    private func onePoleMagnitude(
+        kind: IntegerRCCascadeFilter.Kind,
+        cutoffHz: Double,
+        sampleRate: Double,
+        omega: Double
+    ) -> Double {
+        let sr = max(sampleRate, 8_000)
+        let fc = min(max(cutoffHz, 1.0), sr * 0.49)
+        let x = exp(-2.0 * Double.pi * fc / sr)
+
+        let c = cos(omega)
+        let denom = sqrt(max(1.0 - 2.0 * x * c + x * x, 1e-18))
+
+        switch kind {
+        case .lowpass:
+            return max((1.0 - x) / denom, 1e-9)
+        case .highpass:
+            let b0 = (1.0 + x) * 0.5
+            let num = b0 * sqrt(max(2.0 - 2.0 * c, 0.0))
+            return max(num / denom, 1e-9)
+        }
+    }
 
     // External playback
     @Published var isExternalInputActive: Bool = false {
@@ -102,36 +201,6 @@ final class AudioEngineManager: ObservableObject {
         rebuildEQResponseAsync()
     }
 
-    private func rebuildEQResponseAsync() {
-        ringQueue.async { [weak self] in
-            guard let self else { return }
-            let (freqs, mags) = self.buildEQResponseSnapshot(sampleRate: max(self.sampleRate, 8_000))
-            DispatchQueue.main.async {
-                self.eqResponseFrequenciesHz = freqs
-                self.eqResponseMagnitudes = mags
-            }
-        }
-    }
-
-    private func buildEQResponseSnapshot(sampleRate: Double) -> ([Double], [Double]) {
-        let sr = max(sampleRate, 8_000)
-        let freqs = Self.defaultEQResponseFrequencies()
-        let mags: [Double]
-        if eqEnabled {
-            let tmp = ParametricEQ(sampleRate: sr, bands: eqBands)
-            mags = tmp.magnitudeResponse(frequenciesHz: freqs)
-        } else {
-            mags = Array(repeating: 1.0, count: freqs.count)
-        }
-        return (freqs, mags)
-    }
-
-    private func rebuildEQResponseImmediately(sampleRate: Double? = nil) {
-        let (freqs, mags) = buildEQResponseSnapshot(sampleRate: sampleRate ?? self.sampleRate)
-        eqResponseFrequenciesHz = freqs
-        eqResponseMagnitudes = mags
-    }
-
     private func prepareInitialEQDSPState(sampleRate: Double) {
         guard eqEnabled else {
             eq = nil
@@ -210,6 +279,8 @@ final class AudioEngineManager: ObservableObject {
 
     @Published private(set) var eqResponseFrequenciesHz: [Double] = []
     @Published private(set) var eqResponseMagnitudes: [Double] = []
+    @Published private(set) var filterResponseMagnitudes: [Double] = []
+    @Published private(set) var totalResponseMagnitudes: [Double] = []
 
     // MARK: - EQ DSP state (must only be touched on ringQueue)
     private var eq: ParametricEQ?
@@ -313,6 +384,7 @@ final class AudioEngineManager: ObservableObject {
         )
         pendingParamsDirty = true
         os_unfair_lock_unlock(&paramLock)
+        rebuildEQResponseAsync()
     }
 
     // Internals
@@ -2081,6 +2153,7 @@ final class AudioEngineManager: ObservableObject {
     private let triggerSymmetryWeight: Double = 0.10
     private let triggerHistoryWeight: Double = 0.14
     private let triggerEdgeConsistencyWeight: Double = 0.08
+    private let triggerReferenceEdgeConsistencyWeight: Double = 0.20
     private let triggerPredictionNeighborhoodRatio: Double = 0.14
     private let triggerMaxAcceptedPeriodJumpRatio: Double = 0.30
     private let triggerMinimumConfidenceForAcceptance: Double = 0.46
@@ -2096,6 +2169,7 @@ final class AudioEngineManager: ObservableObject {
     private let triggerAssistLowPassCutoffHz: Double = 360.0
     private let triggerAssistLowPassOrder: Int = 3
     private let triggerLowFrequencyPreferenceHz: Double = 60.0
+    private let triggerPreferRisingPrimaryReference: Bool = true
     private let triggerConditioningHighShelfHz: Double = 156.0
     private let triggerConditioningHighShelfGainDb: Double = -40.0
     private let triggerConditioningHighShelfQ: Double = 2.00
@@ -2121,7 +2195,7 @@ final class AudioEngineManager: ObservableObject {
     private let triggerCrossingHysteresisFloor: Float = 0.002
     private let triggerHalfCycleAliasToleranceRatio: Double = 0.12
     private let triggerHalfCycleAliasPenalty: Double = 0.22
-    private let triggerPhaseErrorEmaAlpha: Double = 0.18
+    private let triggerPhaseErrorEmaAlpha: Double = 0.12
 
     @Published var triggerEnabled: Bool = false
     @Published var triggerThreshold: Float = 0.02
@@ -2195,6 +2269,7 @@ final class AudioEngineManager: ObservableObject {
         guard let (aligned, _) = alignTriggeredWindow(
             samples: triggerSearchWindow,
             renderSamples: searchWindow,
+            conditionedSamples: triggerSearchWindow,
             needed: needed,
             searchWindowStartSampleIndex: searchWindowStartSampleIndex,
             holdoffSamples: triggerHoldoffSamples,
@@ -2208,25 +2283,28 @@ final class AudioEngineManager: ObservableObject {
     private func alignTriggeredWindow(
         samples: [Float],
         renderSamples: [Float]? = nil,
+        conditionedSamples: [Float]? = nil,
         needed: Int,
         searchWindowStartSampleIndex: Int,
         holdoffSamples: Int,
         triggerState: inout TriggerLockState
     ) -> ([Float], Int?)? {
+        let referenceSamples = renderSamples ?? samples
         let extractionSamples = renderSamples ?? samples
-        guard samples.count >= needed, samples.count >= 3 else { return nil }
-        guard extractionSamples.count >= needed, extractionSamples.count == samples.count else { return nil }
-        let threshold = adaptiveTriggerThreshold(for: samples)
+        let conditioningSamples = conditionedSamples ?? samples
+        guard referenceSamples.count >= needed, referenceSamples.count >= 3 else { return nil }
+        guard extractionSamples.count >= needed, extractionSamples.count == referenceSamples.count else { return nil }
+        let threshold = adaptiveTriggerThreshold(for: referenceSamples)
         let preferredAnchor = max(1, min(needed / 5, needed - 2))
-        let isRising = (triggerDirection == .rising)
+        let isRising = triggerPreferRisingPrimaryReference ? true : (triggerDirection == .rising)
 
-        let rmsLevel = rms(samples)
+        let rmsLevel = rms(referenceSamples)
         let weakSignalFloor = max(abs(triggerThreshold) * 0.8, triggerWeakSignalRMSFloor)
         let estimatedPeriod: Double?
         if rmsLevel >= weakSignalFloor {
             if shouldRefreshTriggerPeriodEstimate(previous: triggerState.estimatedPeriodSamples) {
                 let (rawEstimatedPeriod, lowPassEstimatedPeriod) =
-                    staggeredFundamentalPeriodCandidates(samples: samples, previous: triggerState.estimatedPeriodSamples)
+                    staggeredFundamentalPeriodCandidates(samples: conditioningSamples, previous: triggerState.estimatedPeriodSamples)
                 let measuredPeriod = chooseFundamentalPeriodCandidate(
                     raw: rawEstimatedPeriod,
                     lowPass: lowPassEstimatedPeriod,
@@ -2258,11 +2336,11 @@ final class AudioEngineManager: ObservableObject {
         )
         let lowThreshold = threshold - hysteresis
         let highThreshold = threshold + hysteresis
-        var armed = isRising ? (samples[0] <= lowThreshold) : (samples[0] >= highThreshold)
+        var armed = isRising ? (referenceSamples[0] <= lowThreshold) : (referenceSamples[0] >= highThreshold)
 
-        for i in 1..<(samples.count - 1) {
-            let prev = samples[i - 1]
-            let current = samples[i]
+        for i in 1..<(referenceSamples.count - 1) {
+            let prev = referenceSamples[i - 1]
+            let current = referenceSamples[i]
             let slope = current - prev
             let slopePass = isRising ? (slope > 0) : (slope < 0)
 
@@ -2285,15 +2363,15 @@ final class AudioEngineManager: ObservableObject {
         // fall back to the original single-threshold edge crossing scan.
         if crossings.isEmpty {
             for i in 1..<(samples.count - 1) {
-                let slope = samples[i] - samples[i - 1]
+                let slope = referenceSamples[i] - referenceSamples[i - 1]
                 let slopePass = isRising ? (slope > 0) : (slope < 0)
                 if !slopePass { continue }
                 if isRising {
-                    if samples[i - 1] < threshold, samples[i] >= threshold {
+                    if referenceSamples[i - 1] < threshold, referenceSamples[i] >= threshold {
                         crossings.append((i, slope))
                     }
                 } else {
-                    if samples[i - 1] > threshold, samples[i] <= threshold {
+                    if referenceSamples[i - 1] > threshold, referenceSamples[i] <= threshold {
                         crossings.append((i, slope))
                     }
                 }
@@ -2303,7 +2381,7 @@ final class AudioEngineManager: ObservableObject {
         guard !crossings.isEmpty else { return nil }
         crossings = reduceCrossingsForScoring(crossings, estimatedPeriod: estimatedPeriod, triggerState: triggerState, searchWindowStartSampleIndex: searchWindowStartSampleIndex)
 
-        let maxStart = samples.count - needed
+        let maxStart = referenceSamples.count - needed
         let validCrossings = crossings.filter { c in
             let s = c.index - preferredAnchor
             return s >= 0 && s <= maxStart
@@ -2312,7 +2390,8 @@ final class AudioEngineManager: ObservableObject {
 
         let chosenCrossing = chooseBestTriggerCrossing(
             validCrossings,
-            samples: samples,
+            samples: referenceSamples,
+            referenceSamples: referenceSamples,
             searchWindowStartSampleIndex: searchWindowStartSampleIndex,
             needed: needed,
             holdoffSamples: holdoffSamples,
@@ -2322,17 +2401,7 @@ final class AudioEngineManager: ObservableObject {
         )
         guard let chosenCrossing else { return nil }
 
-        let extractionCrossing: Int = {
-            guard triggerSourceMode == .conditioned, renderSamples != nil else { return chosenCrossing }
-            let refined = refineRenderCrossingFromConditionedTrigger(
-                detectedCrossing: chosenCrossing,
-                renderSamples: extractionSamples,
-                estimatedPeriod: estimatedPeriod,
-                triggerState: &triggerState,
-                isRising: isRising
-            )
-            return refined
-        }()
+        let extractionCrossing = chosenCrossing
 
         let globalChosenIndex = searchWindowStartSampleIndex + chosenCrossing
         if let period = estimatedPeriod,
@@ -2345,7 +2414,7 @@ final class AudioEngineManager: ObservableObject {
         }
         triggerState.lastTriggerSampleIndex = globalChosenIndex
         let aligned = extractLinearWindow(samples: extractionSamples, crossingIndex: extractionCrossing, preferredAnchor: preferredAnchor, needed: needed)
-        let triggerAligned = extractLinearWindow(samples: samples, crossingIndex: chosenCrossing, preferredAnchor: preferredAnchor, needed: needed)
+        let triggerAligned = extractLinearWindow(samples: referenceSamples, crossingIndex: chosenCrossing, preferredAnchor: preferredAnchor, needed: needed)
         if let fingerprint = triggerFingerprint(samples: triggerAligned.0, start: 0, length: triggerAligned.0.count) {
             triggerState.lastTriggerFingerprint = fingerprint
         }
@@ -2667,15 +2736,15 @@ final class AudioEngineManager: ObservableObject {
         switch (raw, lowPass) {
         case let (r?, l?):
             guard let previous, previous > 0 else {
-                return r
+                return l
             }
 
             let rawDrift = abs(r - previous) / max(previous, 1.0)
             let lowPassDrift = abs(l - previous) / max(previous, 1.0)
 
-            if rawDrift <= lowPassDrift + 0.06 { return r }
-            if lowPassDrift + 0.12 < rawDrift { return l }
-            return r
+            if lowPassDrift <= rawDrift + 0.03 { return l }
+            if rawDrift + 0.15 < lowPassDrift { return r }
+            return l
         case let (r?, nil):
             return r
         case let (nil, l?):
@@ -2688,6 +2757,7 @@ final class AudioEngineManager: ObservableObject {
     private func chooseBestTriggerCrossing(
         _ crossings: [(index: Int, slope: Float)],
         samples: [Float],
+        referenceSamples: [Float],
         searchWindowStartSampleIndex: Int,
         needed: Int,
         holdoffSamples: Int,
@@ -2758,6 +2828,7 @@ final class AudioEngineManager: ObservableObject {
             let slopeScore = Double(abs(crossing.slope) / maxAbsSlope)
             let anchorScore = 1.0 - min(abs(Double(crossing.index - preferredAnchor)) / anchorRange, 1.0)
             let edgeConsistencyScore = localEdgeConsistencyScore(at: crossing.index, samples: samples, rising: triggerDirection == .rising)
+            let referenceEdgeConsistencyScore = localEdgeConsistencyScore(at: crossing.index, samples: referenceSamples, rising: true)
 
             var predictionScore = 0.0
             var predictionErrorRatio = 1.0
@@ -2805,6 +2876,7 @@ final class AudioEngineManager: ObservableObject {
                 triggerSymmetryWeight * symmetryScore +
                 triggerHistoryWeight * historyScore +
                 triggerEdgeConsistencyWeight * edgeConsistencyScore +
+                triggerReferenceEdgeConsistencyWeight * referenceEdgeConsistencyScore +
                 0.10 * anchorScore +
                 0.08 * phaseContinuityScore -
                 halfCycleAliasPenalty
