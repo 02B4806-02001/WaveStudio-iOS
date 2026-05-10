@@ -11,6 +11,7 @@ struct FrequencyResponseView: View {
     let eqMagnitudes: [Double]
     let filterMagnitudes: [Double]
     let totalMagnitudes: [Double]
+    let showsFilterReferenceCurves: Bool
     let minDb: Double
     let maxDb: Double
 
@@ -25,7 +26,7 @@ struct FrequencyResponseView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("频响 (EQ + 高/低通)")
+            Text("频率响应曲线")
                 .font(.headline)
 
             GeometryReader { _ in
@@ -98,9 +99,11 @@ struct FrequencyResponseView: View {
                             }
 
                             // EQ-only (dashed), filter-only (dashed), and combined (main) curves.
-                            strokeCurve(eqMagnitudes, color: Color.blue.opacity(0.8), lineWidth: 1.2, dash: [4, 3])
-                            strokeCurve(filterMagnitudes, color: Color.orange.opacity(0.9), lineWidth: 1.1, dash: [3, 3])
-                            strokeCurve(totalMagnitudes, color: Color.accentColor, lineWidth: 2.1)
+                            if showsFilterReferenceCurves {
+                                strokeCurve(eqMagnitudes, color: Color.green.opacity(0.7), lineWidth: 1.2, dash: [4, 3])
+                                strokeCurve(filterMagnitudes, color: Color.orange.opacity(0.7), lineWidth: 1.1, dash: [3, 3])
+                            }
+                            strokeCurve(totalMagnitudes, color: Color.accentColor.opacity(1.0), lineWidth: 2.4)
                         }
                     }
             }

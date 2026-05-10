@@ -207,7 +207,7 @@ struct FullscreenWaveformView: View {
                 if dragLockedAxis == .horizontal {
                     if dragStartTimeSlider == nil { dragStartTimeSlider = timeSliderValue }
                     if let start = dragStartTimeSlider {
-                        let delta = g.translation.width / 1000.0
+                        let delta = g.translation.width / 2000.0
                         timeSliderValue = min(max(start + delta, 0.0), 1.0)
                         let minLog = log(minWindowMs)
                         let maxLog = log(maxWindowMs)
@@ -220,7 +220,7 @@ struct FullscreenWaveformView: View {
                 if dragLockedAxis == .vertical {
                     if dragStartFilteredAmpSlider == nil { dragStartFilteredAmpSlider = filteredAmpSliderValue }
                     if let start = dragStartFilteredAmpSlider {
-                        let delta = -g.translation.height / 600.0
+                        let delta = -g.translation.height / 1400.0
                         let value = min(max(start + delta, 0.0), 1.0)
                         filteredAmpSliderValue = value
                         let minLog = log(minFilteredAmpScale)
@@ -394,17 +394,17 @@ struct FullscreenWaveformView: View {
     }
 
     private func adjustMiniWaveformWidth(by delta: CGFloat, in screenSize: CGSize) {
-        let oldSize = miniWaveformCardSize
         miniWaveformWidth = min(max(miniWaveformWidth + delta, miniWaveformMinWidth), miniWaveformMaxWidth)
-        miniWaveformCenter = adjustedMiniWaveformCenter(for: oldSize, newSize: miniWaveformCardSize, in: screenSize)
-        persistMiniWaveformPlacement(miniWaveformCenter, in: screenSize)
+        if let currentCenter = miniWaveformCenter {
+            miniWaveformCenter = clampedMiniWaveformCenter(currentCenter, in: screenSize)
+        }
     }
 
     private func adjustMiniWaveformHeight(by delta: CGFloat, in screenSize: CGSize) {
-        let oldSize = miniWaveformCardSize
         miniWaveformHeight = min(max(miniWaveformHeight + delta, miniWaveformMinHeight), miniWaveformMaxHeight)
-        miniWaveformCenter = adjustedMiniWaveformCenter(for: oldSize, newSize: miniWaveformCardSize, in: screenSize)
-        persistMiniWaveformPlacement(miniWaveformCenter, in: screenSize)
+        if let currentCenter = miniWaveformCenter {
+            miniWaveformCenter = clampedMiniWaveformCenter(currentCenter, in: screenSize)
+        }
     }
 
     private func miniWaveformControlPanel(screenSize: CGSize) -> some View {
@@ -519,19 +519,19 @@ struct FullscreenWaveformView: View {
     }
 
     private func nextMiniWaveformZoom(from current: Double) -> Double {
-        let steps: [Double] = [0.6, 0.8, 1.0, 1.4, 1.8, 2.2, 2.8, 3.4, 4.2, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 26.0, 28.0, 30.0]
+        let steps: [Double] = [0.6, 0.8, 1.0, 1.2, 1.4, 1.6, 1.8, 2.0, 2.4, 2.8, 3.2, 3.6, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0, 9.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 26.0, 28.0, 30.0]
         return steps.first { $0 > current + 0.0001 } ?? 30.0
     }
 
     private func previousMiniWaveformZoom(from current: Double) -> Double {
-        let steps: [Double] = [0.6, 0.8, 1.0, 1.4, 1.8, 2.2, 2.8, 3.4, 4.2, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 26.0, 28.0, 30.0]
+        let steps: [Double] = [0.6, 0.8, 1.0, 1.2, 1.4, 1.6, 1.8, 2.0, 2.4, 2.8, 3.2, 3.6, 4.0, 4.5, 5.0, 5.5, 6.0, 6.5, 7.0, 7.5, 8.0, 9.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 26.0, 28.0, 30.0]
         return steps.last { $0 < current - 0.0001 } ?? 0.6
     }
 
     private func nextMiniWaveformWindow(from current: Double) -> Double {
         let minValue = 5.0
         let maxValue = 120.0
-        let segments = 40.0
+        let segments = 30.0
         let minLog = log(minValue)
         let maxLog = log(maxValue)
         let step = (maxLog - minLog) / segments
@@ -543,7 +543,7 @@ struct FullscreenWaveformView: View {
     private func previousMiniWaveformWindow(from current: Double) -> Double {
         let minValue = 5.0
         let maxValue = 120.0
-        let segments = 40.0
+        let segments = 30.0
         let minLog = log(minValue)
         let maxLog = log(maxValue)
         let step = (maxLog - minLog) / segments

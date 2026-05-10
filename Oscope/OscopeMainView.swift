@@ -15,9 +15,11 @@ struct OscopeMainView: View {
     private let showsTopDebugInfo = false
     private let mainControlButtonStyle = OscopeFlatButtonStyle()
     private let mainProminentControlButtonStyle = OscopeFlatButtonStyle(variant: .active)
-    private let filteredGainDisplayMinMultiplier: Double = 0.3
+    private let filteredGainDisplayMinMultiplier: Double = 0.16
+    // Waveform refresh rate options (Hz)
+    private let waveformRefreshOptions: [Int] = [6, 8, 10, 12, 16, 20, 24, 30, 40, 50, 60]
 
-    @State private var windowMs: Double = 20
+    @State private var windowMs: Double = 25
     @State private var timeSliderValue: Double = 0.0
     private let minWindowMs: Double = 5
     private let maxWindowMs: Double = 120
@@ -85,7 +87,7 @@ struct OscopeMainView: View {
 
     // 新增：波形显示设置展开状态
     @State private var showWaveformControls: Bool = false
-    @State private var triggerEnabled: Bool = false
+    @State private var triggerEnabled: Bool = true
     @State private var triggerSourceMode: AudioEngineManager.TriggerSourceMode = .output
 
     // Waveform Gesture State
@@ -97,7 +99,7 @@ struct OscopeMainView: View {
     @State private var filteredDragLockedAxis: Axis?
 
     // 新增：均衡器展开状态（默认折叠）
-    @State private var showEQControls: Bool = false
+    @State private var showEQControls: Bool = true
 
     // 新增：原始波形高度（用于动态调整波形视图高度）
     @State private var rawWaveformHeight: Double = 70
@@ -108,7 +110,7 @@ struct OscopeMainView: View {
 
     // Extra high-pass mapping
     private static let extraHpMin: Double = 30
-    private static let extraHpMax: Double = 1000
+    private static let extraHpMax: Double = 2000
 
     private static func extraHpHzFromSlider(_ s: Double) -> Double {
         let s = min(max(s, 0.0), 1.0)
@@ -165,7 +167,7 @@ struct OscopeMainView: View {
     private var mainContent: some View {
         VStack(spacing: 12) {
             HStack {
-                Text("WaveStudio v0.10.0")
+                Text("WaveStudio v0.11.0")
                     .font(.title3.weight(.semibold).monospaced())
                 Spacer()
 
@@ -629,6 +631,30 @@ struct OscopeMainView: View {
                     }
 
                     HStack {
+                        Text("刷新率")
+                        Spacer()
+                        SmoothedValueText(Double(audio.uiPublishHz)) { value in
+                            String(format: "%d Hz", Int(value.rounded()))
+                        }
+                            .font(.system(.body, design: .monospaced))
+                            .foregroundStyle(.secondary)
+
+                        HStack(spacing: 4) {
+                            OscopeOrderStepButton(kind: .minus, action: {
+                                let cur = waveformRefreshOptions.firstIndex(of: audio.uiPublishHz) ?? (waveformRefreshOptions.firstIndex(of: 20) ?? 0)
+                                let next = max(0, cur - 1)
+                                audio.uiPublishHz = waveformRefreshOptions[next]
+                            }, disabled: audio.uiPublishHz == waveformRefreshOptions.first)
+
+                            OscopeOrderStepButton(kind: .plus, action: {
+                                let cur = waveformRefreshOptions.firstIndex(of: audio.uiPublishHz) ?? (waveformRefreshOptions.firstIndex(of: 20) ?? 0)
+                                let next = min(waveformRefreshOptions.count - 1, cur + 1)
+                                audio.uiPublishHz = waveformRefreshOptions[next]
+                            }, disabled: audio.uiPublishHz == waveformRefreshOptions.last)
+                        }
+                    }
+
+                    HStack {
                         Text("Trigger")
                         Spacer()
                         Button {
@@ -732,12 +758,20 @@ struct OscopeMainView: View {
                     Text("增益")
                     Slider(value: $audio.filteredGainSliderValue, in: 0...1)
                     let multiplier = audio.filteredGainMultiplier
-                    SmoothedValueText(multiplier) { value in
-                        formattedFilteredGainMultiplier(value)
-                    }
+                    VStack(alignment: .trailing, spacing: 2) {
+                        SmoothedValueText(20.0 * log10(max(multiplier, 1e-6))) { value in
+                            String(format: "%+.1f dB", value)
+                        }
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        
+                        SmoothedValueText(multiplier) { value in
+                            formattedFilteredGainMultiplier(value)
+                        }
                         .font(.system(.body, design: .monospaced))
                         .foregroundStyle(.secondary)
-                        .frame(minWidth: 48, alignment: .trailing)
+                    }
+                    .frame(minWidth: 48, alignment: .trailing)
                 }
 
                 Divider()
@@ -944,6 +978,13 @@ struct OscopeMainView: View {
                         }
                         .buttonStyle(mainControlButtonStyle)
 
+                        Button {
+                            audio.eqIncludeFilterResponse.toggle()
+                        } label: {
+                            EQStatusButtonLabel(title: "滤波响应", isOn: audio.eqIncludeFilterResponse)
+                        }
+                        .buttonStyle(mainControlButtonStyle)
+
                         Spacer()
 
                         Button("重置") {
@@ -963,6 +1004,7 @@ struct OscopeMainView: View {
                         eqMagnitudes: audio.eqResponseMagnitudes,
                         filterMagnitudes: audio.filterResponseMagnitudes,
                         totalMagnitudes: audio.totalResponseMagnitudes,
+                        showsFilterReferenceCurves: audio.eqIncludeFilterResponse,
                         minDb: -40,
                         maxDb: 40
                     )

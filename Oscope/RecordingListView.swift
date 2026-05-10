@@ -128,40 +128,62 @@ struct RecordingListView: View {
             Spacer()
 
             if isSelecting {
-                // Selection mode: show bulk actions (when something is selected).
-                if !selectedIDs.isEmpty {
-                    HStack(spacing: 10) {
-                        if showRecentlyDeleted {
-                            Button {
-                                let toRestore = audio.recentlyDeleted.filter { selectedIDs.contains($0.id) }
-                                audio.restoreRecordings(toRestore)
-                                isSelecting = false
-                            } label: {
-                                Image(systemName: "arrow.uturn.backward")
-                            }
+                // Selection mode: show Select All / bulk actions
+                // Compute total available items in the current view.
+                let totalCount = showRecentlyDeleted ? audio.recentlyDeleted.count : audio.recordings.count
 
-                            Button(role: .destructive) {
-                                let toDelete = audio.recentlyDeleted.filter { selectedIDs.contains($0.id) }
-                                bulkPermanentDeleteItems = toDelete
-                                showBulkPermanentDeleteConfirm = true
-                            } label: {
-                                Image(systemName: "trash")
-                            }
+                HStack(spacing: 10) {
+                    Button(selectedIDs.count == totalCount && totalCount > 0 ? "取消全选" : "全选") {
+                        if totalCount == 0 { return }
+                        if selectedIDs.count == totalCount {
+                            selectedIDs.removeAll()
                         } else {
-                            Button(role: .destructive) {
-                                // Move to Recently Deleted
-                                let toDel = audio.recordings.filter { selectedIDs.contains($0.id) }
-                                audio.deleteRecordings(toDel)
-                                isSelecting = false
-                            } label: {
-                                Image(systemName: "trash")
+                            if showRecentlyDeleted {
+                                selectedIDs = Set(audio.recentlyDeleted.map { $0.id })
+                            } else {
+                                selectedIDs = Set(audio.recordings.map { $0.id })
                             }
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(totalCount == 0)
 
-                            Button {
-                                let toShare = audio.recordings.filter { selectedIDs.contains($0.id) }.map { $0.url }
-                                shareURLs = toShare
-                            } label: {
-                                Image(systemName: "square.and.arrow.up")
+                    // When something is selected, show bulk action buttons
+                    if !selectedIDs.isEmpty {
+                        HStack(spacing: 10) {
+                            if showRecentlyDeleted {
+                                Button {
+                                    let toRestore = audio.recentlyDeleted.filter { selectedIDs.contains($0.id) }
+                                    audio.restoreRecordings(toRestore)
+                                    isSelecting = false
+                                } label: {
+                                    Image(systemName: "arrow.uturn.backward")
+                                }
+
+                                Button(role: .destructive) {
+                                    let toDelete = audio.recentlyDeleted.filter { selectedIDs.contains($0.id) }
+                                    bulkPermanentDeleteItems = toDelete
+                                    showBulkPermanentDeleteConfirm = true
+                                } label: {
+                                    Image(systemName: "trash")
+                                }
+                            } else {
+                                Button(role: .destructive) {
+                                    // Move to Recently Deleted
+                                    let toDel = audio.recordings.filter { selectedIDs.contains($0.id) }
+                                    audio.deleteRecordings(toDel)
+                                    isSelecting = false
+                                } label: {
+                                    Image(systemName: "trash")
+                                }
+
+                                Button {
+                                    let toShare = audio.recordings.filter { selectedIDs.contains($0.id) }.map { $0.url }
+                                    shareURLs = toShare
+                                } label: {
+                                    Image(systemName: "square.and.arrow.up")
+                                }
                             }
                         }
                     }
