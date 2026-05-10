@@ -409,29 +409,8 @@ final class AudioEngineManager: ObservableObject {
 
     private var uiTimer: DispatchSourceTimer?
     private let uiQueue = DispatchQueue(label: "com.st.Oscope.uiWaveformTimer", qos: .userInitiated)
-
-    // Dedicated trigger processing timer: runs independently of UI publish rate
-    private var triggerTimer: DispatchSourceTimer?
-    private let triggerQueue = DispatchQueue(label: "com.st.Oscope.triggerProcessing", qos: .userInitiated)
-    /// How often (Hz) we attempt to refresh trigger caches. This is independent of UI refresh.
-    private let triggerProcessingHz: Int = 60
-
-    /// Refresh rate in Hz for UI waveform updates. Editable from the UI.
-    @Published var uiPublishHz: Int = 20 {
-        didSet {
-            // Ensure timer uses the new interval. Restart timer on engineQueue to keep access serialized.
-            engineQueue.async { [weak self] in
-                guard let self else { return }
-                if self.uiTimer != nil {
-                    self.stopUITimer()
-                    self.startUITimer()
-                }
-            }
-        }
-    }
-
-    private var uiPublishInterval: Double { 1.0 / Double(max(1, uiPublishHz)) }
-    private var uiPublishIntervalWhenTriggerEnabled: Double { 1.0 / Double(max(1, uiPublishHz)) }
+    private let uiPublishInterval: Double = 1.0 / 20.0
+    private let uiPublishIntervalWhenTriggerEnabled: Double = 1.0 / 15.0
     private var lastWaveformPublishTime: CFAbsoluteTime = 0
     private var triggerDisplayCache: [Float] = []
     private var triggerDisplayCacheNeeded: Int = 0
@@ -444,11 +423,6 @@ final class AudioEngineManager: ObservableObject {
     private var rawDisplayCacheColumns: Int = 0
     private var rawDisplayReuseCounter: Int = 0
     private let rawDisplayRecomputeStrideWhenTriggerEnabled: Int = 2
-
-    // Track last write index when we ran trigger detection so we can run
-    // detection asynchronously on the ringQueue independent of UI refresh.
-    private var lastTriggerDetectionWriteIndex: Int = -1
-    private let triggerDetectionMinAdvanceSamples: Int = 64
 
     var sampleRate: Double = 44100
 
@@ -756,9 +730,6 @@ final class AudioEngineManager: ObservableObject {
 
         DispatchQueue.main.async { self.isRunning = true }
         startUITimer()
-        // Start independent trigger processing so trigger lock/period estimation
-        // is not tied to UI refresh rate.
-        startTriggerTimer()
         _applyMonitoringStateIfNeeded()
     }
 
@@ -766,7 +737,6 @@ final class AudioEngineManager: ObservableObject {
         if isRecording { stopRecordingInternal(async: false) }
 
         stopUITimer()
-        stopTriggerTimer()
 
         if let engine {
             engine.inputNode.removeTap(onBus: 0)
@@ -938,13 +908,6 @@ final class AudioEngineManager: ObservableObject {
 
         // 3. Filtered capture
         self.pushSamples(&self.filteredRing, &self.filteredWriteIndex, samples: out)
-        // Schedule asynchronous trigger detection based on newly-written samples so
-        // trigger locking/period estimation runs independently of UI publish rate.
-        let filteredWriteSnapshotForTrigger = self.filteredWriteIndex
-        self.ringQueue.async { [weak self] in
-            guard let self else { return }
-            self.maybeRunTriggerDetection(writeIndexSnapshot: filteredWriteSnapshotForTrigger)
-        }
         
         os_unfair_lock_unlock(&self.dspLock)
 
@@ -980,70 +943,6 @@ final class AudioEngineManager: ObservableObject {
     }
 
     private func stopUITimer() { uiTimer?.cancel(); uiTimer = nil }
-
-    private func startTriggerTimer() {
-        guard triggerTimer == nil else { return }
-        // Use the dedicated triggerQueue for timer callbacks so trigger processing
-        // is isolated from other ringQueue work.
-        let t = DispatchSource.makeTimerSource(queue: triggerQueue)
-        // Compute repeating interval from configured Hz (rounded to nearest ms).
-        let ms = max(1, Int((1000.0 / Double(max(1, triggerProcessingHz))).rounded()))
-        t.schedule(deadline: .now(), repeating: .milliseconds(ms))
-        t.setEventHandler { [weak self] in
-            guard let self else { return }
-            // Run compute on ringQueue briefly where ring buffers are consistent.
-            self.ringQueue.async { [weak self] in
-                guard let self else { return }
-                self.computeTriggerCachesIfNeeded()
-            }
-        }
-        triggerTimer = t
-        t.resume()
-    }
-
-    private func stopTriggerTimer() { triggerTimer?.cancel(); triggerTimer = nil }
-
-    // Compute and cache trigger-aligned windows on a dedicated queue so UI publish rate
-    // cannot starve or destabilize trigger processing. This function is intentionally
-    // lightweight in synchronization: it snapshots ring buffers under `ringLock` and
-    // performs trigger alignment under `triggerStateLock`.
-    private func computeTriggerCachesIfNeeded() {
-        guard triggerEnabled else { return }
-
-        let needed = samplesForCurrentWindow
-        let columns = triggerColumns(for: needed)
-
-        // Snapshot ring content we need while holding ringLock briefly.
-        let (rawSamplesLatest, filSamplesLatest, filteredWriteIndexSnapshot): ([Float], [Float], Int) = {
-            os_unfair_lock_lock(&ringLock)
-            defer { os_unfair_lock_unlock(&ringLock) }
-            return (
-                snapshotLatest(from: rawRing, writeIndex: rawWriteIndex, needed: needed),
-                snapshotLatest(from: filteredRing, writeIndex: filteredWriteIndex, needed: min(needed * 2, filteredRing.count)),
-                filteredWriteIndex
-            )
-        }()
-
-        // Recompute trigger-aligned filtered window and update trigger state/cache.
-        os_unfair_lock_lock(&triggerStateLock)
-        let computedFil = snapshotWindowForDisplay(
-            from: filSamplesLatest,
-            writeIndex: filSamplesLatest.count,
-            needed: needed,
-            triggerState: &filteredTriggerState,
-            applyTrigger: true,
-            globalWriteIndex: filteredWriteIndexSnapshot
-        )
-        triggerDisplayCache = computedFil
-        triggerDisplayCacheNeeded = needed
-        os_unfair_lock_unlock(&triggerStateLock)
-
-        // Recompute raw envelope cache.
-        let computedRaw = makeAverageEnvelope(samples: rawSamplesLatest, columns: columns)
-        rawDisplayCache = computedRaw
-        rawDisplayCacheNeeded = needed
-        rawDisplayCacheColumns = columns
-    }
 
     private func publishWaveforms() {
         if isWaveformPaused { return }
@@ -1104,12 +1003,7 @@ final class AudioEngineManager: ObservableObject {
         let rawSamples = shouldRecomputeRaw ? rawSamplesLatest : []
         let filSamples: [Float] = {
             if triggerEnabled, !shouldRecomputeTrigger, canReuseTriggerCache {
-                // Read cached trigger-aligned window under lock to avoid race with
-                // asynchronous detector writing the cache on `ringQueue`.
-                os_unfair_lock_lock(&triggerStateLock)
-                let cached = triggerDisplayCache
-                os_unfair_lock_unlock(&triggerStateLock)
-                return cached
+                return triggerDisplayCache
             }
             os_unfair_lock_lock(&triggerStateLock)
             defer { os_unfair_lock_unlock(&triggerStateLock) }
@@ -1988,14 +1882,6 @@ final class AudioEngineManager: ObservableObject {
 
         self.pushSamples(&self.filteredRing, &self.filteredWriteIndex, samples: out)
 
-        // Schedule asynchronous trigger detection based on newly-written samples so
-        // trigger processing is driven by incoming audio rather than UI refresh.
-        let filteredWriteSnapshotForTrigger = self.filteredWriteIndex
-        self.ringQueue.async { [weak self] in
-            guard let self else { return }
-            self.maybeRunTriggerDetection(writeIndexSnapshot: filteredWriteSnapshotForTrigger)
-        }
-
         os_unfair_lock_unlock(&self.dspLock)
 
         if self.isRecording { self.writeFilteredSamplesAsync(out) }
@@ -2032,18 +1918,10 @@ final class AudioEngineManager: ObservableObject {
     @objc private func handleAudioSessionRouteChange(_ notification: Notification) {
         engineQueue.async { [weak self] in
             guard let self else { return }
-            // If we're in "external input / imported audio" mode, do not stop the engine
-            // on route changes — keep the current started/stopped state and only refresh
-            // monitoring/debug state. This prevents imported-audio playback from being
-            // interrupted by system route churn.
-            if self.isExternalInputActive {
-                self._applyMonitoringStateIfNeeded()
+            if self.isRunning {
+                self._stopLocked(resetPublishedState: true)
             } else {
-                if self.isRunning {
-                    self._stopLocked(resetPublishedState: true)
-                } else {
-                    self._applyMonitoringStateIfNeeded()
-                }
+                self._applyMonitoringStateIfNeeded()
             }
             self.updateDebugTexts(note: "route changed")
         }
@@ -2422,68 +2300,6 @@ final class AudioEngineManager: ObservableObject {
             return snapshotLatest(from: ring, writeIndex: writeIndex, needed: needed)
         }
         return aligned
-    }
-
-    /// Run trigger detection asynchronously on ringQueue when enough new samples have
-    /// accumulated. This keeps trigger lock/period estimation independent of UI refresh rate.
-    private func maybeRunTriggerDetection(writeIndexSnapshot: Int) {
-        guard triggerEnabled else { return }
-
-        let needed = samplesForCurrentWindow
-
-        // Fast-path: decide whether enough new samples have been written since last detection.
-        os_unfair_lock_lock(&ringLock)
-        let cap = filteredRing.count
-        if cap == 0 { os_unfair_lock_unlock(&ringLock); return }
-        let currentWrite = writeIndexSnapshot
-        let prev = lastTriggerDetectionWriteIndex
-        let dist: Int
-        if prev < 0 {
-            dist = cap // force run on first time
-        } else {
-            dist = (currentWrite - prev + cap) % cap
-        }
-        let minAdvance = max(triggerDetectionMinAdvanceSamples, max(1, needed / 2))
-        if dist < minAdvance { os_unfair_lock_unlock(&ringLock); return }
-
-        // Snapshot search window similar to UI path.
-        let searchCount = min(max(needed, min(needed * 2, triggerSearchMaxSamples)), cap)
-        let filSamplesLatest = snapshotLatest(from: filteredRing, writeIndex: currentWrite, needed: searchCount)
-        let rawSamplesLatest = snapshotLatest(from: rawRing, writeIndex: rawWriteIndex, needed: searchCount)
-        // update last detection index
-        lastTriggerDetectionWriteIndex = currentWrite
-        os_unfair_lock_unlock(&ringLock)
-
-        // Compute triggered aligned windows for both filtered and raw sources and cache the
-        // appropriate one based on `triggerSourceMode`. Protect trigger state updates with lock.
-        os_unfair_lock_lock(&triggerStateLock)
-        let computedFiltered = snapshotWindowForDisplay(
-            from: filSamplesLatest,
-            writeIndex: filSamplesLatest.count,
-            needed: needed,
-            triggerState: &filteredTriggerState,
-            applyTrigger: true,
-            globalWriteIndex: currentWrite
-        )
-        let computedRaw = snapshotWindowForDisplay(
-            from: rawSamplesLatest,
-            writeIndex: rawSamplesLatest.count,
-            needed: needed,
-            triggerState: &rawTriggerState,
-            applyTrigger: true,
-            globalWriteIndex: currentWrite
-        )
-        if triggerEnabled {
-            switch triggerSourceMode {
-            case .output:
-                triggerDisplayCache = computedRaw
-            case .conditioned:
-                triggerDisplayCache = computedFiltered
-            }
-            triggerDisplayCacheNeeded = needed
-            triggerDisplayReuseCounter = 0
-        }
-        os_unfair_lock_unlock(&triggerStateLock)
     }
 
     private func alignTriggeredWindow(

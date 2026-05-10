@@ -16,8 +16,6 @@ struct OscopeMainView: View {
     private let mainControlButtonStyle = OscopeFlatButtonStyle()
     private let mainProminentControlButtonStyle = OscopeFlatButtonStyle(variant: .active)
     private let filteredGainDisplayMinMultiplier: Double = 0.16
-    // Waveform refresh rate options (Hz)
-    private let waveformRefreshOptions: [Int] = [6, 8, 10, 12, 16, 20, 24, 30, 40, 50, 60]
 
     @State private var windowMs: Double = 25
     @State private var timeSliderValue: Double = 0.0
@@ -41,7 +39,7 @@ struct OscopeMainView: View {
     @State private var highPassOrder: Int = 1
 
     @State private var lowPassCutoffHz: Double = 20000
-    @State private var highPassCutoffHz: Double = 50
+    @State private var highPassCutoffHz: Double = 30
 
     @State private var lowPassSliderValue: Double = 0.0
     @State private var highPassSliderValue: Double = 0.0
@@ -628,30 +626,6 @@ struct OscopeMainView: View {
                                 .foregroundStyle(.secondary)
                         }
                         Slider(value: $timeSliderValue, in: 0...1)
-                    }
-
-                    HStack {
-                        Text("刷新率")
-                        Spacer()
-                        SmoothedValueText(Double(audio.uiPublishHz)) { value in
-                            String(format: "%d Hz", Int(value.rounded()))
-                        }
-                            .font(.system(.body, design: .monospaced))
-                            .foregroundStyle(.secondary)
-
-                        HStack(spacing: 4) {
-                            OscopeOrderStepButton(kind: .minus, action: {
-                                let cur = waveformRefreshOptions.firstIndex(of: audio.uiPublishHz) ?? (waveformRefreshOptions.firstIndex(of: 20) ?? 0)
-                                let next = max(0, cur - 1)
-                                audio.uiPublishHz = waveformRefreshOptions[next]
-                            }, disabled: audio.uiPublishHz == waveformRefreshOptions.first)
-
-                            OscopeOrderStepButton(kind: .plus, action: {
-                                let cur = waveformRefreshOptions.firstIndex(of: audio.uiPublishHz) ?? (waveformRefreshOptions.firstIndex(of: 20) ?? 0)
-                                let next = min(waveformRefreshOptions.count - 1, cur + 1)
-                                audio.uiPublishHz = waveformRefreshOptions[next]
-                            }, disabled: audio.uiPublishHz == waveformRefreshOptions.last)
-                        }
                     }
 
                     HStack {
