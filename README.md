@@ -1,4 +1,4 @@
-# Oscope
+# WaveStudio for iOS
 
 A small SwiftUI + AVAudioEngine playground to:
 
@@ -18,17 +18,3 @@ This implementation tries to keep monitoring stable by:
 
 - Converting input to a fixed `Float32` mono processing format
 - Using a post-DSP **delay line** for monitoring (avoids “jump reading” artifacts)
-
-## Files
-
-- `Oscope/AudioEngineManager.swift`: AVAudioSession + AVAudioEngine + monitoring + recording
-- `Oscope/DSP/Biquad.swift`: simple biquad filters (HPF/LPF)
-- `Oscope/MainView.swift`: basic UI controls
-
-## Troubleshooting
-
-If you hear “robot/warble/weird noise” on AirPods:
-
-- Increase `Monitor safety latency` to ~200–300ms
-- Check the route text to ensure output is `bluetoothA2DP`
-- If output format is not Float32 on your device route, we’ll need to add an output converter.
