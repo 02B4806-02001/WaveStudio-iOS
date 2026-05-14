@@ -146,9 +146,8 @@ struct OscopeMainView: View {
         _lowPassSliderValue = State(initialValue: lowPassSliderFromHz(lowPassCutoffHz))
         _highPassSliderValue = State(initialValue: highPassSliderFromHz(highPassCutoffHz))
 
-        // Initialize extra HP slider values
-        // Default to highPassCutoffHz if within range (20-1000), otherwise use audio default or clamped
-        let defaultExtraHz = min(max(highPassCutoffHz, Self.extraHpMin), Self.extraHpMax)
+        // Initialize extra HP slider values – default to minimum to avoid influencing main cutoff
+        let defaultExtraHz = Self.extraHpMin   // <-- 改为固定 30 Hz
 
         var extraVals = [Double]()
         for _ in 0..<8 {
@@ -448,8 +447,8 @@ struct OscopeMainView: View {
                 audio.highPassOrder = newOrder
 
                 if newOrder > oldOrder {
-                    let currentHz = highPassCutoffHz
-                    var targetHz = min(max(currentHz, Self.extraHpMin), Self.extraHpMax)
+                    // 新增的额外级始终使用最低截止频率 30 Hz，不跟随主截止频率
+                    var targetHz = Self.extraHpMin   // <-- 改为最低
                     targetHz = quantizeHighPassCutoffHz(targetHz)
                     let targetSliderVal = Self.extraHpSliderFromHz(targetHz)
                     let startIdx = max(0, oldOrder - 1)
