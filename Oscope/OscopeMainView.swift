@@ -164,7 +164,7 @@ struct OscopeMainView: View {
     private var mainContent: some View {
         VStack(spacing: 12) {
             HStack {
-                Text("WaveStudio v0.11.0")
+                Text("WaveStudio")
                     .font(.title3.weight(.semibold).monospaced())
                 Spacer()
 
