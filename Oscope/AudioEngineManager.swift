@@ -338,6 +338,15 @@ final class AudioEngineManager: ObservableObject {
     @Published var lowPassEnabled: Bool = true { didSet { updateFilterParams() } }
     /// High-pass enable switch.
     @Published var highPassEnabled: Bool = true { didSet { updateFilterParams() } }
+    /// High‑pass inverse enable – undoes an external HP filter.
+    @Published var highPassInverseEnabled: Bool = false { didSet { updateFilterParams() } }
+    /// Low‑pass inverse enable – undoes an external LP filter.
+    @Published var lowPassInverseEnabled: Bool = false { didSet { updateFilterParams() } }
+    /// Low‑pass inverse cutoff frequency.
+    @Published var lowPassInverseCutoffHz: Double = 30000 { didSet { updateFilterParams() } }
+    /// High‑pass inverse cutoff frequency.
+    @Published var highPassInverseCutoffHz: Double = 30 { didSet { updateFilterParams() } }
+
 
     /// Integer order (0...8 suggested) for low-pass.
     @Published var lowPassOrder: Int = 1 { didSet { updateFilterParams() } }
@@ -358,14 +367,23 @@ final class AudioEngineManager: ObservableObject {
     /// Whether the EQ frequency-response graph should include the HP/LP filter response in the total curve.
     @Published var eqIncludeFilterResponse: Bool = false { didSet { rebuildEQResponseAsync() } }
 
+    /// When enabled, cascaded filter stages use pre-warp compensation so the overall -3dB point matches the UI setting.
+    @Published var filterCompensationEnabled: Bool = true { didSet { updateFilterParams() } }
+   
     private struct FilterParams {
         var lpEnabled: Bool = false
         var lpOrder: Int = 1
         var lpCutoffs: [Double] = [] // Changed from single double to array
+        var lpCompensation: Bool = true
 
         var hpEnabled: Bool = false
         var hpOrder: Int = 1
         var hpCutoffs: [Double] = []
+        var hpCompensation: Bool = true
+        var hpInverse: Bool = false
+        var lpInverse: Bool = false
+        var lpInverseCutoffs: [Double] = []
+        var hpInverseCutoffs: [Double] = []
     }
 
     private var pendingParams = FilterParams()
@@ -394,9 +412,15 @@ final class AudioEngineManager: ObservableObject {
             lpEnabled: lowPassEnabled || (eqLinkedLowPassEnabled && eqLinkedCutoff < 25_000.0),
             lpOrder: lowPassOrder,
             lpCutoffs: lpCs,
+            lpCompensation: filterCompensationEnabled,
             hpEnabled: highPassEnabled,
             hpOrder: highPassOrder,
-            hpCutoffs: hpCs
+            hpCutoffs: hpCs,
+            hpCompensation: filterCompensationEnabled,
+            hpInverse: highPassInverseEnabled,
+            lpInverse: lowPassInverseEnabled,
+            lpInverseCutoffs: [lowPassInverseCutoffHz],
+            hpInverseCutoffs: [highPassInverseCutoffHz],
         )
         pendingParamsDirty = true
         os_unfair_lock_unlock(&paramLock)
@@ -457,6 +481,8 @@ final class AudioEngineManager: ObservableObject {
     private var lowPassFilter: IntegerRCCascadeFilter?
     /// Stored and updated under dspLock
     private var highPassFilter: IntegerRCCascadeFilter?
+    private var highPassInverseFilter: IntegerRCCascadeFilter?
+    private var lowPassInverseFilter: IntegerRCCascadeFilter?
 
     // Monitor node
     private var monitorMixer: AVAudioMixerNode?
@@ -833,9 +859,17 @@ final class AudioEngineManager: ObservableObject {
             hp.process(&out)
             self.highPassFilter = hp
         }
+        if self.highPassInverseEnabled, var hpInv = self.highPassInverseFilter {
+            hpInv.process(&out)
+            self.highPassInverseFilter = hpInv
+        }
         if self.lowPassEnabled, var lp = self.lowPassFilter {
             lp.process(&out)
             self.lowPassFilter = lp
+        }
+        if self.lowPassInverseEnabled, var lpInv = self.lowPassInverseFilter {
+            lpInv.process(&out)
+            self.lowPassInverseFilter = lpInv
         }
 
         // EQ with per-parameter ramping
@@ -1547,10 +1581,30 @@ final class AudioEngineManager: ObservableObject {
                 lowPassFilter?.sampleRate = sr
                 lowPassFilter?.cutoffs = lpCutoffs
                 lowPassFilter?.order = lpOrder
+                lowPassFilter?.filterCompensation = p.lpCompensation
                 lowPassFilter?.rebuild(resetState: lpReset)
             }
         } else {
             lowPassFilter = nil
+        }
+
+        // --- Low Pass Inverse ---
+        if p.lpInverse, lpOrder > 0 {
+            if lowPassInverseFilter == nil {
+                lowPassInverseFilter = IntegerRCCascadeFilter(kind: .lowpass, sampleRate: sr, cutoffs: p.lpInverseCutoffs, order: lpOrder)
+                lowPassInverseFilter?.inverse = true
+                lowPassInverseFilter?.rebuild(resetState: true)
+            } else {
+                lowPassInverseFilter?.kind = .lowpass
+                lowPassInverseFilter?.sampleRate = sr
+                lowPassInverseFilter?.cutoffs = p.lpInverseCutoffs
+                lowPassInverseFilter?.order = lpOrder
+                lowPassInverseFilter?.filterCompensation = p.lpCompensation
+                lowPassInverseFilter?.inverse = true
+                lowPassInverseFilter?.rebuild(resetState: lpReset)
+            }
+        } else {
+            lowPassInverseFilter = nil
         }
 
         // --- High Pass ---
@@ -1568,10 +1622,30 @@ final class AudioEngineManager: ObservableObject {
                 highPassFilter?.sampleRate = sr
                 highPassFilter?.cutoffs = hpCutoffs
                 highPassFilter?.order = hpOrder
+                highPassFilter?.filterCompensation = p.hpCompensation
                 highPassFilter?.rebuild(resetState: hpReset)
             }
         } else {
             highPassFilter = nil
+        }
+
+        // --- High Pass Inverse ---
+        if p.hpInverse, hpOrder > 0 {
+            if highPassInverseFilter == nil {
+                highPassInverseFilter = IntegerRCCascadeFilter(kind: .highpass, sampleRate: sr, cutoffs: p.hpInverseCutoffs, order: hpOrder)
+                highPassInverseFilter?.inverse = true
+                highPassInverseFilter?.rebuild(resetState: true)
+            } else {
+                highPassInverseFilter?.kind = .highpass
+                highPassInverseFilter?.sampleRate = sr
+                highPassInverseFilter?.cutoffs = p.hpInverseCutoffs
+                highPassInverseFilter?.order = hpOrder
+                highPassInverseFilter?.filterCompensation = p.hpCompensation
+                highPassInverseFilter?.inverse = true
+                highPassInverseFilter?.rebuild(resetState: hpReset)
+            }
+        } else {
+            highPassInverseFilter = nil
         }
         
         // Update history

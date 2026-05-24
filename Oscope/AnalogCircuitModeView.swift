@@ -126,6 +126,47 @@ struct AnalogCircuitModeView: View {
                     }
                 }
             }
+
+                Divider()
+                    .padding(.vertical, 4)
+
+                HStack(spacing: 24) {
+                    HStack {
+                        Toggle(isOn: $audio.lowPassInverseEnabled) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.uturn.backward")
+                                    .foregroundStyle(.secondary)
+                                    .imageScale(.small)
+                                Text("低通反向")
+                                    .font(.callout)
+                            }
+                        }
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                        Text("抵消外部低通")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+
+                    HStack {
+                        Toggle(isOn: $audio.highPassInverseEnabled) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.uturn.forward")
+                                    .foregroundStyle(.secondary)
+                                    .imageScale(.small)
+                                Text("高通反向")
+                                    .font(.callout)
+                            }
+                        }
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                        Text("抵消外部高通")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .padding(.horizontal, 4)
+
         }
         .padding()
         .background(Color(UIColor.secondarySystemBackground))

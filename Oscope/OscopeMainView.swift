@@ -44,6 +44,11 @@ struct OscopeMainView: View {
     @State private var lowPassSliderValue: Double = 0.0
     @State private var highPassSliderValue: Double = 0.0
 
+    @State private var lowPassInverseCutoffHz: Double = 30000
+    @State private var highPassInverseCutoffHz: Double = 30
+    @State private var lowPassInverseSliderValue: Double = 0.0
+    @State private var highPassInverseSliderValue: Double = 0.0
+
     private let minLowPassCutoff: Double = 800
     private let maxLowPassCutoff: Double = 30000
 
@@ -145,6 +150,10 @@ struct OscopeMainView: View {
         // Low-pass slider: initialize using the same mapping that drives runtime updates.
         _lowPassSliderValue = State(initialValue: lowPassSliderFromHz(lowPassCutoffHz))
         _highPassSliderValue = State(initialValue: highPassSliderFromHz(highPassCutoffHz))
+
+        // Inverse filter sliders
+        _lowPassInverseSliderValue = State(initialValue: lowPassSliderFromHz(lowPassInverseCutoffHz))
+        _highPassInverseSliderValue = State(initialValue: highPassSliderFromHz(highPassInverseCutoffHz))
 
         // Initialize extra HP slider values – default to minimum to avoid influencing main cutoff
         let defaultExtraHz = Self.extraHpMin   // <-- 改为固定 30 Hz
@@ -432,6 +441,8 @@ struct OscopeMainView: View {
                 audio.highPassOrder = highPassOrder
                 audio.lowPassCutoffHz = lowPassCutoffHz
                 audio.highPassCutoffHz = highPassCutoffHz
+                audio.lowPassInverseCutoffHz = lowPassInverseCutoffHz
+                audio.highPassInverseCutoffHz = highPassInverseCutoffHz
 
                 for i in 0..<8 {
                     if i < extraHighPassSliderValues.count, i < audio.highPassExtraCutoffs.count {
@@ -466,6 +477,8 @@ struct OscopeMainView: View {
             }
             .onChange(of: lowPassCutoffHz) { _, v in audio.lowPassCutoffHz = v }
             .onChange(of: highPassCutoffHz) { _, v in audio.highPassCutoffHz = v }
+            .onChange(of: lowPassInverseCutoffHz) { _, v in audio.lowPassInverseCutoffHz = v }
+            .onChange(of: highPassInverseCutoffHz) { _, v in audio.highPassInverseCutoffHz = v }
             .onChange(of: timeSliderValue) { _, newValue in
                 let minLog = log(minWindowMs)
                 let maxLog = log(maxWindowMs)
@@ -821,7 +834,57 @@ struct OscopeMainView: View {
                         Divider()
                             .padding(.vertical, 2)
 
-                        DisclosureGroup(isExpanded: $showHighPassControls) {
+                        HStack {
+                            Toggle(isOn: $audio.lowPassInverseEnabled) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "arrow.uturn.backward")
+                                        .foregroundStyle(.secondary)
+                                        .imageScale(.small)
+                                    Text("低通反向")
+                                        .font(.callout)
+                                }
+                            }
+                            .toggleStyle(.switch)
+                            .controlSize(.mini)
+                            Spacer()
+                            Text("抵消外部低通滤波器")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 2)
+
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 10) {
+                                    Text("反向截止频率")
+                                        .font(.callout)
+                                    Spacer()
+                                    SmoothedValueText(Double(lowPassInverseCutoffHz)) { value in
+                                        String(format: "%.0fHz", value)
+                                    }
+                                    .font(.system(.callout, design: .monospaced))
+                                    .monospacedDigit()
+                                }
+                                .foregroundStyle(.primary)
+
+                                Slider(value: $lowPassInverseSliderValue, in: 0...1)
+                                    .onChange(of: lowPassInverseSliderValue) { _, newValue in
+                                        lowPassInverseCutoffHz = lowPassHzFromSlider(newValue)
+                                    }
+
+                                HStack {
+                                    Text(String(format: "%.0f", minLowPassCutoff))
+                                    Spacer()
+                                    Text(String(format: "%.0f", maxLowPassCutoff))
+                                }
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .padding(.top, -6)
+                            }
+
+                            .padding(.leading, 4)
+
+                            DisclosureGroup(isExpanded: $showHighPassControls) {
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack(spacing: 10) {
                                     Text("阶数")
@@ -865,6 +928,54 @@ struct OscopeMainView: View {
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                                 .padding(.top, -6)
+
+                                HStack {
+                                    Toggle(isOn: $audio.highPassInverseEnabled) {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: "arrow.uturn.backward")
+                                                .foregroundStyle(.secondary)
+                                                .imageScale(.small)
+                                            Text("高通反向")
+                                                .font(.callout)
+                                        }
+                                    }
+                                    .toggleStyle(.switch)
+                                    Spacer()
+                                    Text("抵消外部高通滤波器")
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 2)
+
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack(spacing: 10) {
+                                        Text("反向截止频率")
+                                            .font(.callout)
+                                        Spacer()
+                                        SmoothedValueText(Double(highPassInverseCutoffHz)) { value in
+                                            String(format: "%.0fHz", value)
+                                        }
+                                        .font(.system(.callout, design: .monospaced))
+                                        .monospacedDigit()
+                                    }
+                                    .foregroundStyle(.primary)
+
+                                    Slider(value: $highPassInverseSliderValue, in: 0...1)
+                                        .onChange(of: highPassInverseSliderValue) { _, newValue in
+                                            highPassInverseCutoffHz = highPassHzFromSlider(newValue)
+                                        }
+
+                                    HStack {
+                                        Text(String(format: "%.0f", minHighPassCutoff))
+                                        Spacer()
+                                        Text(String(format: "%.0f", maxHighPassCutoff))
+                                    }
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.top, -6)
+                                }
+                                .padding(.leading, 4)
 
                                 if highPassOrder > 1 {
                                     ForEach(1..<highPassOrder, id: \.self) { stageIndex in
@@ -930,7 +1041,6 @@ struct OscopeMainView: View {
                                 }
                             }
                             .foregroundStyle(.primary)
-                        }
                     }
                 }
             }
