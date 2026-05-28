@@ -964,7 +964,6 @@ struct OscopeMainView: View {
                             }
                             .foregroundStyle(.primary)
                         }
-                        
                         DisclosureGroup(isExpanded: $showLowPassInverseControls) {
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack {
