@@ -84,27 +84,10 @@ struct IntegerRCCascadeFilter {
     
     private mutating func updateCoefficients() {
         let sr = max(sampleRate, 8_000)
-        let n = stages.count
-        
-        // Pre-warp factor for cascaded 1-pole sections:
-        // For N identical stages, overall -3dB frequency = fc_stage * sqrt(2^(1/N) - 1)
-        // To achieve desired fc_total, each stage's cutoff must be scaled as:
-        //   fc_stage = fc_total / sqrt(2^(1/N) - 1)
-        let warpFactor: Double
-        if filterCompensation, n > 1 {
-            warpFactor = 1.0 / sqrt(pow(2.0, 1.0 / Double(n)) - 1.0)
-        } else {
-            warpFactor = 1.0
-        }
-        
+
         for i in stages.indices {
-            // Use smoothed cutoff for this stage
             let fc = (i < smoothedCutoffs.count) ? smoothedCutoffs[i] : 1000.0
-            
-            // Apply pre-warping so the cascade's combined -3dB point matches the target
-            let fcWarped = fc * warpFactor
-            
-            let safeFc = min(max(fcWarped, 1.0), sr * 0.49)
+            let safeFc = min(max(fc, 1.0), sr * 0.49)
             let x = exp(-2.0 * Double.pi * safeFc / sr)
             
             if inverse {
@@ -119,9 +102,10 @@ struct IntegerRCCascadeFilter {
                     stages[i].a2 = 0
                 } else {
                     // HP inverse: 2/(1+α) · (1 - α·z⁻¹) / (1 - δ·z⁻¹)
-                    // Forward HP has zero at z=1 (DC).  The inverse would have an
-                    // unstable pole at z=1, so we use a leaky integrator (δ ≈ 1).
-                    let delta = min(x + 0.5 * (1.0 - x), 0.99999)
+                    // Forward HP has zero at z=1.  The true inverse has an unstable
+                    // pole at z=1, so we place a stable pole very close to z=1
+                    // (δ ≈ 0.9999) to recover the low end without instability.
+                    let delta = min(0.9999, max(x, 0.999))
                     let hpScale = Float(2.0 / (1.0 + x))
                     stages[i].b0 = hpScale
                     stages[i].b1 = Float(-x) * hpScale

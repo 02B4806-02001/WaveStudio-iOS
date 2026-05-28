@@ -28,7 +28,7 @@ final class AudioEngineManager: ObservableObject {
                 self.eqResponseMagnitudes = eqMags
                 self.filterResponseMagnitudes = filterMags
                 self.totalResponseMagnitudes = totalMags
-            }
+        }
         }
     }
 
@@ -93,15 +93,15 @@ final class AudioEngineManager: ObservableObject {
                 for stage in 0..<lpOrderEffective {
                     let cutoff = (stage < lpCutoffs.count) ? lpCutoffs[stage] : (lpCutoffs.last ?? effectiveLpMain)
                     mag *= onePoleMagnitude(kind: .lowpass, cutoffHz: cutoff, sampleRate: sr, omega: omega)
-                }
             }
+        }
 
             if highPassEnabled, hpOrderEffective > 0 {
                 for stage in 0..<hpOrderEffective {
                     let cutoff = (stage < hpCutoffs.count) ? hpCutoffs[stage] : (hpCutoffs.last ?? highPassCutoffHz)
                     mag *= onePoleMagnitude(kind: .highpass, cutoffHz: cutoff, sampleRate: sr, omega: omega)
-                }
             }
+        }
 
             return max(mag, 1e-9)
         }
@@ -136,7 +136,7 @@ final class AudioEngineManager: ObservableObject {
             engineQueue.async { [weak self] in
                 guard let self else { return }
                 self._applyMonitoringStateIfNeeded()
-            }
+        }
         }
     }
 
@@ -321,7 +321,7 @@ final class AudioEngineManager: ObservableObject {
             if abs(snappedSlider - filteredGainSliderValue) > 0.000_000_1 {
                 filteredGainSliderValue = snappedSlider
                 return
-            }
+        }
             filteredGainDb = Self.filteredGainDbFromSlider(filteredGainSliderValue)
         }
     }
@@ -342,16 +342,20 @@ final class AudioEngineManager: ObservableObject {
     @Published var highPassInverseEnabled: Bool = false { didSet { updateFilterParams() } }
     /// Low‑pass inverse enable – undoes an external LP filter.
     @Published var lowPassInverseEnabled: Bool = false { didSet { updateFilterParams() } }
-    /// Low‑pass inverse cutoff frequency.
-    @Published var lowPassInverseCutoffHz: Double = 30000 { didSet { updateFilterParams() } }
-    /// High‑pass inverse cutoff frequency.
-    @Published var highPassInverseCutoffHz: Double = 30 { didSet { updateFilterParams() } }
 
 
     /// Integer order (0...8 suggested) for low-pass.
     @Published var lowPassOrder: Int = 1 { didSet { updateFilterParams() } }
     /// Integer order (0...8 suggested) for high-pass.
     @Published var highPassOrder: Int = 1 { didSet { updateFilterParams() } }
+    /// Integer order (0...8) for low-pass inverse filter.
+    @Published var lowPassInverseOrder: Int = 1 { didSet { updateFilterParams() } }
+    /// Integer order (0...8) for high-pass inverse filter.
+    @Published var highPassInverseOrder: Int = 1 { didSet { updateFilterParams() } }
+    /// When true, low-pass inverse cutoff automatically tracks low-pass cutoff.
+    @Published var lowPassInverseLinked: Bool = true
+    /// When true, high-pass inverse cutoff automatically tracks high-pass cutoff.
+    @Published var highPassInverseLinked: Bool = true
 
     /// Cutoff for low-pass.
     @Published var lowPassCutoffHz: Double = 30_000 { didSet { updateFilterParams() } }
@@ -363,6 +367,16 @@ final class AudioEngineManager: ObservableObject {
     
     /// Additional cutoffs for stages 2..N of the low-pass filter.
     @Published var lowPassExtraCutoffs: [Double] = Array(repeating: 30000.0, count: 8) { didSet { updateFilterParams() } }
+    
+    /// Cutoff for high-pass inverse filter.
+    @Published var highPassInverseCutoffHz: Double = 30 { didSet { updateFilterParams() } }
+    /// Cutoff for low-pass inverse filter.
+    @Published var lowPassInverseCutoffHz: Double = 30_000 { didSet { updateFilterParams() } }
+
+    /// Additional cutoffs for stages 2..N of the low-pass inverse filter.
+    @Published var lowPassInverseExtraCutoffs: [Double] = Array(repeating: 30000.0, count: 8) { didSet { updateFilterParams() } }
+    /// Additional cutoffs for stages 2..N of the high-pass inverse filter.
+    @Published var highPassInverseExtraCutoffs: [Double] = Array(repeating: 30.0, count: 8) { didSet { updateFilterParams() } }
 
     /// Whether the EQ frequency-response graph should include the HP/LP filter response in the total curve.
     @Published var eqIncludeFilterResponse: Bool = false { didSet { rebuildEQResponseAsync() } }
@@ -382,8 +396,10 @@ final class AudioEngineManager: ObservableObject {
         var hpCompensation: Bool = true
         var hpInverse: Bool = false
         var lpInverse: Bool = false
-        var lpInverseCutoffs: [Double] = []
         var hpInverseCutoffs: [Double] = []
+        var lpInverseCutoffs: [Double] = []
+        var lpInverseOrder: Int = 1
+        var hpInverseOrder: Int = 1
     }
 
     private var pendingParams = FilterParams()
@@ -408,6 +424,12 @@ final class AudioEngineManager: ObservableObject {
         var lpCs = [effectiveLpMain]
         lpCs.append(contentsOf: lowPassExtraCutoffs)
 
+        var lpInvCs = [lowPassInverseCutoffHz]
+        lpInvCs.append(contentsOf: lowPassInverseExtraCutoffs)
+
+        var hpInvCs = [highPassInverseCutoffHz]
+        hpInvCs.append(contentsOf: highPassInverseExtraCutoffs)
+
         pendingParams = FilterParams(
             lpEnabled: lowPassEnabled || (eqLinkedLowPassEnabled && eqLinkedCutoff < 25_000.0),
             lpOrder: lowPassOrder,
@@ -419,8 +441,10 @@ final class AudioEngineManager: ObservableObject {
             hpCompensation: filterCompensationEnabled,
             hpInverse: highPassInverseEnabled,
             lpInverse: lowPassInverseEnabled,
-            lpInverseCutoffs: [lowPassInverseCutoffHz],
-            hpInverseCutoffs: [highPassInverseCutoffHz],
+            hpInverseCutoffs: hpInvCs,
+            lpInverseCutoffs: lpInvCs,
+            lpInverseOrder: lowPassInverseOrder,
+            hpInverseOrder: highPassInverseOrder
         )
         pendingParamsDirty = true
         os_unfair_lock_unlock(&paramLock)
@@ -562,7 +586,7 @@ final class AudioEngineManager: ObservableObject {
                 candidate = dstDir.appendingPathComponent("\(base) \(i)").appendingPathExtension(ext)
                 if !fm.fileExists(atPath: candidate.path) { return candidate }
                 i += 1
-            }
+        }
         }
 
         let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey]
@@ -578,7 +602,7 @@ final class AudioEngineManager: ObservableObject {
                         enumerator?.skipDescendants()
                     }
                     continue
-                }
+            }
 
                 let ext = any.pathExtension.lowercased()
                 guard legacyExts.contains(ext) else { continue }
@@ -597,8 +621,8 @@ final class AudioEngineManager: ObservableObject {
                     } catch {
                         // ignore
                     }
-                }
             }
+        }
         }
     }
 
@@ -616,12 +640,24 @@ final class AudioEngineManager: ObservableObject {
 
     // MARK: - Start / Stop
 
+    private var startStopGuard = false
+
     func start() {
-        engineQueue.async { [weak self] in self?._startLocked() }
+        engineQueue.async { [weak self] in
+            guard let self, !self.startStopGuard else { return }
+            self.startStopGuard = true
+            self._startLocked()
+            self.startStopGuard = false
+        }
     }
 
     func stop() {
-        engineQueue.async { [weak self] in self?._stopLocked(resetPublishedState: true) }
+        engineQueue.async { [weak self] in
+            guard let self, !self.startStopGuard else { return }
+            self.startStopGuard = true
+            self._stopLocked(resetPublishedState: true)
+            self.startStopGuard = false
+        }
     }
 
     private func _startLocked() {
@@ -697,7 +733,7 @@ final class AudioEngineManager: ObservableObject {
             guard cap > 0 else {
                 for i in 0..<frames { out[i] = 0 }
                 return noErr
-            }
+        }
 
             let currentLatencyMs = self.isExternalInputActive ? max(150.0, self.monitorLatencyMs) : self.monitorLatencyMs
             let latencyFrames = max(0, Int((currentLatencyMs / 1000.0) * self.sampleRate))
@@ -709,7 +745,7 @@ final class AudioEngineManager: ObservableObject {
                 while start >= cap { start -= cap }
                 self.monitorReadIndex = start
                 self.monitorReadIndexValid = true
-            }
+        }
 
             var rIdx = self.monitorReadIndex
 
@@ -719,20 +755,20 @@ final class AudioEngineManager: ObservableObject {
                 while recenter < 0 { recenter += cap }
                 while recenter >= cap { recenter -= cap }
                 rIdx = recenter
-            }
+        }
 
             for i in 0..<frames {
                 out[i] = self.filteredRing[rIdx]
                 rIdx += 1
                 if rIdx == cap { rIdx = 0 }
-            }
+        }
 
             self.monitorReadIndex = rIdx
 
             for ch in 1..<abl.count {
                 guard let otherData = abl[ch].mData else { continue }
                 otherData.copyMemory(from: mData, byteCount: frames * MemoryLayout<Float>.size)
-            }
+        }
 
             return noErr
         }
@@ -769,7 +805,7 @@ final class AudioEngineManager: ObservableObject {
             if let node = monitorSourceNode {
                 engine.disconnectNodeOutput(node)
                 engine.detach(node)
-            }
+        }
             engine.stop()
             engine.reset()
         }
@@ -815,26 +851,16 @@ final class AudioEngineManager: ObservableObject {
         let contextGainDb = self.filteredGainDb // snapshot value
         let gain = Float(pow(10.0, contextGainDb / 20.0))
 
-        // Check for parameter updates (rate-limited to reduce zipper noise)
+        // Check for parameter updates
         if os_unfair_lock_trylock(&self.paramLock) {
             if self.pendingParamsDirty {
-                let now = dspTimeSeconds
-                let minInterval = 1.0 / max(dspParamUpdateMaxRateHz, 1.0)
-                let canApply = (lastParamApplyTimeSeconds < 0) || ((now - lastParamApplyTimeSeconds) >= minInterval)
-
                 let p = self.pendingParams
-                // Always clear dirty flag so we coalesce slider spam into latest state.
                 self.pendingParamsDirty = false
                 os_unfair_lock_unlock(&self.paramLock)
 
-                if canApply {
-                    lastParamApplyTimeSeconds = now
-                    os_unfair_lock_lock(&self.dspLock)
-                    self.applyFilterParamsSmoothed(p, frameCount: n)
-                    os_unfair_lock_unlock(&self.dspLock)
-                } else {
-                    // Too soon; keep the latest params around (pendingParams already updated)
-                }
+                os_unfair_lock_lock(&self.dspLock)
+                self.applyFilterParamsSmoothed(p, frameCount: n)
+                os_unfair_lock_unlock(&self.dspLock)
             } else {
                 os_unfair_lock_unlock(&self.paramLock)
             }
@@ -854,22 +880,22 @@ final class AudioEngineManager: ObservableObject {
             for i in 0..<out.count { out[i] *= gain }
         }
 
-        // HP -> LP -> EQ
-        if self.highPassEnabled, var hp = self.highPassFilter {
-            hp.process(&out)
-            self.highPassFilter = hp
-        }
+        // HP inverse (undo external HP) → HP → LP inverse (undo external LP) → LP → EQ
         if self.highPassInverseEnabled, var hpInv = self.highPassInverseFilter {
             hpInv.process(&out)
             self.highPassInverseFilter = hpInv
         }
-        if self.lowPassEnabled, var lp = self.lowPassFilter {
-            lp.process(&out)
-            self.lowPassFilter = lp
+        if self.highPassEnabled, var hp = self.highPassFilter {
+            hp.process(&out)
+            self.highPassFilter = hp
         }
         if self.lowPassInverseEnabled, var lpInv = self.lowPassInverseFilter {
             lpInv.process(&out)
             self.lowPassInverseFilter = lpInv
+        }
+        if self.lowPassEnabled, var lp = self.lowPassFilter {
+            lp.process(&out)
+            self.lowPassFilter = lp
         }
 
         // EQ with per-parameter ramping
@@ -900,8 +926,8 @@ final class AudioEngineManager: ObservableObject {
                     }
                 } else {
                     os_unfair_lock_unlock(&self.eqParamLock)
-                }
             }
+        }
 
             // Step ramp if active
             if self.eqRamp.isActive, var eq = self.eq {
@@ -922,7 +948,7 @@ final class AudioEngineManager: ObservableObject {
                         gainDb: a.gainDb + (b.gainDb - a.gainDb) * t
                     )
                     interpBands.append(interp)
-                }
+            }
                 eq.bands = interpBands
                 eq.rebuild(resetState: false)
                 eq.process(&out)
@@ -933,11 +959,11 @@ final class AudioEngineManager: ObservableObject {
                     // Finish: promote the new bands
                     self.eq = ParametricEQ(sampleRate: eq.sampleRate, bands: self.eqRamp.target)
                     self.eqRamp.reset()
-                }
+            }
             } else if var eq = self.eq {
                 eq.process(&out)
                 self.eq = eq
-            }
+        }
         }
 
         // 3. Filtered capture
@@ -1038,7 +1064,7 @@ final class AudioEngineManager: ObservableObject {
         let filSamples: [Float] = {
             if triggerEnabled, !shouldRecomputeTrigger, canReuseTriggerCache {
                 return triggerDisplayCache
-            }
+        }
             os_unfair_lock_lock(&triggerStateLock)
             defer { os_unfair_lock_unlock(&triggerStateLock) }
             let computed = snapshotWindowForDisplay(
@@ -1052,20 +1078,20 @@ final class AudioEngineManager: ObservableObject {
             if triggerEnabled {
                 triggerDisplayCache = computed
                 triggerDisplayCacheNeeded = needed
-            }
+        }
             return computed
         }()
 
         let rawEnv: [Float] = {
             if triggerEnabled, !shouldRecomputeRaw, canReuseRawCache {
                 return rawDisplayCache
-            }
+        }
             let computed = makeAverageEnvelope(samples: rawSamples, columns: columns)
             if triggerEnabled {
                 rawDisplayCache = computed
                 rawDisplayCacheNeeded = needed
                 rawDisplayCacheColumns = columns
-            }
+        }
             return computed
         }()
         let filEnv = makeAverageEnvelope(samples: filSamples, columns: columns)
@@ -1078,7 +1104,7 @@ final class AudioEngineManager: ObservableObject {
             guard isRecording else { return 0 }
             if isRecordingPaused {
                 return max(0, recordingAccumulatedSeconds)
-            }
+        }
             return max(0, recordingAccumulatedSeconds + Date().timeIntervalSince(recordingStartedAt ?? Date()))
         }()
 
@@ -1148,7 +1174,7 @@ final class AudioEngineManager: ObservableObject {
             var peak: Float = 0
             for j in s..<min(e, n) {
                 peak = max(peak, abs(samples[j]))
-            }
+        }
             env[i] = peak
         }
         return env
@@ -1174,8 +1200,8 @@ final class AudioEngineManager: ObservableObject {
             out.withUnsafeMutableBufferPointer { dst in
                 ring.withUnsafeBufferPointer { src in
                     dst.baseAddress!.initialize(from: src.baseAddress!.advanced(by: start), count: n)
-                }
             }
+        }
         } else {
             let first = cap - start
             let second = n - first
@@ -1183,8 +1209,8 @@ final class AudioEngineManager: ObservableObject {
                 ring.withUnsafeBufferPointer { src in
                     dst.baseAddress!.initialize(from: src.baseAddress!.advanced(by: start), count: first)
                     dst.baseAddress!.advanced(by: first).initialize(from: src.baseAddress!, count: second)
-                }
             }
+        }
         }
         return out
     }
@@ -1208,7 +1234,7 @@ final class AudioEngineManager: ObservableObject {
                 sum += samples[j]
                 cnt += 1
                 j += step
-            }
+        }
             let avg: Float = cnt > 0 ? (sum / Float(cnt)) : 0
             env[i * 2] = avg
             env[i * 2 + 1] = avg
@@ -1299,8 +1325,8 @@ final class AudioEngineManager: ObservableObject {
                 DispatchQueue.main.async {
                     self.isRecording = false
                     self.isRecordingPaused = false
-                }
             }
+        }
         }
     }
 
@@ -1335,7 +1361,7 @@ final class AudioEngineManager: ObservableObject {
                 self.recordingAccumulatedSeconds = 0
                 self.recordingDurationSeconds = 0
                 self.recordingMeterWaveform = []
-            }
+        }
             self.reloadRecordingsFromDisk()
         }
         if async { recordQueue.async(execute: block) } else {
@@ -1428,8 +1454,8 @@ final class AudioEngineManager: ObservableObject {
                     return seconds.isFinite ? seconds : 0
                 } catch {
                     return 0
-                }
             }
+        }
 
             let recWithDur: [RecordingItem] = await withTaskGroup(of: RecordingItem?.self) { group in
                 for item in recItems {
@@ -1437,11 +1463,11 @@ final class AudioEngineManager: ObservableObject {
                         let dur = await loadDurationSeconds(url: item.url)
                         return RecordingItem(id: item.id, url: item.url, createdAt: item.createdAt, durationSeconds: dur)
                     }
-                }
+            }
                 var out: [RecordingItem] = []
                 for await r in group { if let r { out.append(r) } }
                 return out.sorted { $0.createdAt > $1.createdAt }
-            }
+        }
 
             let delWithDur: [RecordingItem] = await withTaskGroup(of: RecordingItem?.self) { group in
                 for item in delItems {
@@ -1449,16 +1475,16 @@ final class AudioEngineManager: ObservableObject {
                         let dur = await loadDurationSeconds(url: item.url)
                         return RecordingItem(id: item.id, url: item.url, createdAt: item.createdAt, durationSeconds: dur)
                     }
-                }
+            }
                 var out: [RecordingItem] = []
                 for await r in group { if let r { out.append(r) } }
                 return out.sorted { $0.createdAt > $1.createdAt }
-            }
+        }
 
             await MainActor.run {
                 self.recordings = recWithDur
                 self.recentlyDeleted = delWithDur
-            }
+        }
         }
     }
 
@@ -1529,13 +1555,13 @@ final class AudioEngineManager: ObservableObject {
                     if ok {
                         self.engineQueue.async { self._startLocked() }
                     }
-                }
+            }
                 return false
             case .denied:
                 return false
             @unknown default:
                 return false
-            }
+        }
         } else {
             let session = AVAudioSession.sharedInstance()
             switch session.recordPermission {
@@ -1547,13 +1573,13 @@ final class AudioEngineManager: ObservableObject {
                     if ok {
                         self.engineQueue.async { self._startLocked() }
                     }
-                }
+            }
                 return false
             case .denied:
                 return false
             @unknown default:
                 return false
-            }
+        }
         }
     }
 
@@ -1574,34 +1600,38 @@ final class AudioEngineManager: ObservableObject {
         let lpReset = (p.lpOrder != appliedParams.lpOrder)
 
         if p.lpEnabled, lpOrder > 0 {
-            if lowPassFilter == nil {
-                lowPassFilter = IntegerRCCascadeFilter(kind: .lowpass, sampleRate: sr, cutoffs: lpCutoffs, order: lpOrder)
+            if var lp = lowPassFilter {
+                lp.kind = .lowpass
+                lp.sampleRate = sr
+                lp.cutoffs = lpCutoffs
+                lp.order = lpOrder
+                lp.filterCompensation = p.lpCompensation
+                lp.rebuild(resetState: lpReset)
+                lowPassFilter = lp
             } else {
-                lowPassFilter?.kind = .lowpass
-                lowPassFilter?.sampleRate = sr
-                lowPassFilter?.cutoffs = lpCutoffs
-                lowPassFilter?.order = lpOrder
-                lowPassFilter?.filterCompensation = p.lpCompensation
-                lowPassFilter?.rebuild(resetState: lpReset)
+                lowPassFilter = IntegerRCCascadeFilter(kind: .lowpass, sampleRate: sr, cutoffs: lpCutoffs, order: lpOrder)
             }
         } else {
             lowPassFilter = nil
         }
 
         // --- Low Pass Inverse ---
-        if p.lpInverse, lpOrder > 0 {
-            if lowPassInverseFilter == nil {
-                lowPassInverseFilter = IntegerRCCascadeFilter(kind: .lowpass, sampleRate: sr, cutoffs: p.lpInverseCutoffs, order: lpOrder)
+        let lpInvOrder = min(max(p.lpInverseOrder, 0), 8)
+        let lpInvCutoffs = p.lpInverseCutoffs.isEmpty ? [15_000.0] : p.lpInverseCutoffs
+        if p.lpInverse, lpInvOrder > 0 {
+            if var lpInv = lowPassInverseFilter {
+                lpInv.kind = .lowpass
+                lpInv.sampleRate = sr
+                lpInv.cutoffs = lpInvCutoffs
+                lpInv.order = lpInvOrder
+                lpInv.filterCompensation = p.lpCompensation
+                lpInv.inverse = true
+                lpInv.rebuild(resetState: lpReset)
+                lowPassInverseFilter = lpInv
+            } else {
+                lowPassInverseFilter = IntegerRCCascadeFilter(kind: .lowpass, sampleRate: sr, cutoffs: lpInvCutoffs, order: lpInvOrder)
                 lowPassInverseFilter?.inverse = true
                 lowPassInverseFilter?.rebuild(resetState: true)
-            } else {
-                lowPassInverseFilter?.kind = .lowpass
-                lowPassInverseFilter?.sampleRate = sr
-                lowPassInverseFilter?.cutoffs = p.lpInverseCutoffs
-                lowPassInverseFilter?.order = lpOrder
-                lowPassInverseFilter?.filterCompensation = p.lpCompensation
-                lowPassInverseFilter?.inverse = true
-                lowPassInverseFilter?.rebuild(resetState: lpReset)
             }
         } else {
             lowPassInverseFilter = nil
@@ -1615,34 +1645,38 @@ final class AudioEngineManager: ObservableObject {
         let hpReset = (p.hpOrder != appliedParams.hpOrder)
 
         if p.hpEnabled, hpOrder > 0 {
-            if highPassFilter == nil {
-                highPassFilter = IntegerRCCascadeFilter(kind: .highpass, sampleRate: sr, cutoffs: hpCutoffs, order: hpOrder)
+            if var hp = highPassFilter {
+                hp.kind = .highpass
+                hp.sampleRate = sr
+                hp.cutoffs = hpCutoffs
+                hp.order = hpOrder
+                hp.filterCompensation = p.hpCompensation
+                hp.rebuild(resetState: hpReset)
+                highPassFilter = hp
             } else {
-                highPassFilter?.kind = .highpass
-                highPassFilter?.sampleRate = sr
-                highPassFilter?.cutoffs = hpCutoffs
-                highPassFilter?.order = hpOrder
-                highPassFilter?.filterCompensation = p.hpCompensation
-                highPassFilter?.rebuild(resetState: hpReset)
+                highPassFilter = IntegerRCCascadeFilter(kind: .highpass, sampleRate: sr, cutoffs: hpCutoffs, order: hpOrder)
             }
         } else {
             highPassFilter = nil
         }
 
         // --- High Pass Inverse ---
-        if p.hpInverse, hpOrder > 0 {
-            if highPassInverseFilter == nil {
-                highPassInverseFilter = IntegerRCCascadeFilter(kind: .highpass, sampleRate: sr, cutoffs: p.hpInverseCutoffs, order: hpOrder)
+        let hpInvOrder = min(max(p.hpInverseOrder, 0), 8)
+        let hpInvCutoffs = p.hpInverseCutoffs.isEmpty ? [20.0] : p.hpInverseCutoffs
+        if p.hpInverse, hpInvOrder > 0 {
+            if var hpInv = highPassInverseFilter {
+                hpInv.kind = .highpass
+                hpInv.sampleRate = sr
+                hpInv.cutoffs = hpInvCutoffs
+                hpInv.order = hpInvOrder
+                hpInv.filterCompensation = p.hpCompensation
+                hpInv.inverse = true
+                hpInv.rebuild(resetState: hpReset)
+                highPassInverseFilter = hpInv
+            } else {
+                highPassInverseFilter = IntegerRCCascadeFilter(kind: .highpass, sampleRate: sr, cutoffs: hpInvCutoffs, order: hpInvOrder)
                 highPassInverseFilter?.inverse = true
                 highPassInverseFilter?.rebuild(resetState: true)
-            } else {
-                highPassInverseFilter?.kind = .highpass
-                highPassInverseFilter?.sampleRate = sr
-                highPassInverseFilter?.cutoffs = p.hpInverseCutoffs
-                highPassInverseFilter?.order = hpOrder
-                highPassInverseFilter?.filterCompensation = p.hpCompensation
-                highPassInverseFilter?.inverse = true
-                highPassInverseFilter?.rebuild(resetState: hpReset)
             }
         } else {
             highPassInverseFilter = nil
@@ -1733,9 +1767,9 @@ final class AudioEngineManager: ObservableObject {
                     guard let mData = buf.mData else { continue }
                     let out = mData.bindMemory(to: Float.self, capacity: frames)
                     for i in 0..<frames { out[i] = 0 }
-                }
-                return noErr
             }
+                return noErr
+        }
 
             // Write continuous loop to each channel buffer.
             for buf in abl {
@@ -1747,8 +1781,8 @@ final class AudioEngineManager: ObservableObject {
                     out[i] = self.testCycleBuffer[idx]
                     idx += 1
                     if idx >= self.testCycleBuffer.count { idx = 0 }
-                }
             }
+        }
 
             // Advance read index once per render.
             self.testCycleReadIndex += frames
@@ -1758,7 +1792,7 @@ final class AudioEngineManager: ObservableObject {
             if let mData = abl[0].mData {
                 let ch0 = mData.bindMemory(to: Float.self, capacity: frames)
                 self.injectSamplesThroughDSP(Array(UnsafeBufferPointer(start: ch0, count: frames)))
-            }
+        }
 
             return noErr
         }
@@ -1846,23 +1880,16 @@ final class AudioEngineManager: ObservableObject {
         let contextGainDb = self.filteredGainDb
         let gain = Float(pow(10.0, contextGainDb / 20.0))
 
-        // Apply pending params here too (rate-limited)
+        // Apply pending params
         if os_unfair_lock_trylock(&self.paramLock) {
             if self.pendingParamsDirty {
-                let now = dspTimeSeconds
-                let minInterval = 1.0 / max(dspParamUpdateMaxRateHz, 1.0)
-                let canApply = (lastParamApplyTimeSeconds < 0) || ((now - lastParamApplyTimeSeconds) >= minInterval)
-
                 let p = self.pendingParams
                 self.pendingParamsDirty = false
                 os_unfair_lock_unlock(&self.paramLock)
 
-                if canApply {
-                    lastParamApplyTimeSeconds = now
-                    os_unfair_lock_lock(&self.dspLock)
-                    self.applyFilterParamsSmoothed(p, frameCount: n)
-                    os_unfair_lock_unlock(&self.dspLock)
-                }
+                os_unfair_lock_lock(&self.dspLock)
+                self.applyFilterParamsSmoothed(p, frameCount: n)
+                os_unfair_lock_unlock(&self.dspLock)
             } else {
                 os_unfair_lock_unlock(&self.paramLock)
             }
@@ -1878,9 +1905,18 @@ final class AudioEngineManager: ObservableObject {
             for i in 0..<out.count { out[i] *= gain }
         }
 
+        // HP inverse → HP → LP inverse → LP → EQ
+        if self.highPassInverseEnabled, var hpInv = self.highPassInverseFilter {
+            hpInv.process(&out)
+            self.highPassInverseFilter = hpInv
+        }
         if self.highPassEnabled, var hp = self.highPassFilter {
             hp.process(&out)
             self.highPassFilter = hp
+        }
+        if self.lowPassInverseEnabled, var lpInv = self.lowPassInverseFilter {
+            lpInv.process(&out)
+            self.lowPassInverseFilter = lpInv
         }
         if self.lowPassEnabled, var lp = self.lowPassFilter {
             lp.process(&out)
@@ -1914,8 +1950,8 @@ final class AudioEngineManager: ObservableObject {
                     }
                 } else {
                     os_unfair_lock_unlock(&self.eqParamLock)
-                }
             }
+        }
 
             // Step ramp if active
             if self.eqRamp.isActive, var eq = self.eq {
@@ -1936,7 +1972,7 @@ final class AudioEngineManager: ObservableObject {
                         gainDb: a.gainDb + (b.gainDb - a.gainDb) * t
                     )
                     interpBands.append(interp)
-                }
+            }
                 eq.bands = interpBands
                 eq.rebuild(resetState: false)
                 eq.process(&out)
@@ -1947,11 +1983,11 @@ final class AudioEngineManager: ObservableObject {
                     // Finish: promote the new bands
                     self.eq = ParametricEQ(sampleRate: eq.sampleRate, bands: self.eqRamp.target)
                     self.eqRamp.reset()
-                }
+            }
             } else if var eq = self.eq {
                 eq.process(&out)
                 self.eq = eq
-            }
+        }
         }
 
         self.pushSamples(&self.filteredRing, &self.filteredWriteIndex, samples: out)
@@ -1991,12 +2027,12 @@ final class AudioEngineManager: ObservableObject {
 
     @objc private func handleAudioSessionRouteChange(_ notification: Notification) {
         engineQueue.async { [weak self] in
-            guard let self else { return }
+            guard let self, !self.startStopGuard else { return }
             if self.isRunning {
                 self._stopLocked(resetPublishedState: true)
             } else {
                 self._applyMonitoringStateIfNeeded()
-            }
+        }
             self.updateDebugTexts(note: "route changed")
         }
     }
@@ -2018,8 +2054,8 @@ final class AudioEngineManager: ObservableObject {
                     try self.configureAudioSessionForRecordAndMonitor()
                 } catch {
                     // ignore
-                }
             }
+        }
         @unknown default:
             break
         }
@@ -2131,6 +2167,11 @@ final class AudioEngineManager: ObservableObject {
         let enableOrOrderChanged = (p.lpEnabled != appliedParams.lpEnabled) || (p.hpEnabled != appliedParams.hpEnabled) ||
             (p.lpOrder != appliedParams.lpOrder) || (p.hpOrder != appliedParams.hpOrder)
 
+        // Check for inverse toggle/cutoff/order changes.
+        let inverseChanged = (p.lpInverse != appliedParams.lpInverse) || (p.hpInverse != appliedParams.hpInverse)
+        let inverseCutoffChanged = (p.lpInverseCutoffs != appliedParams.lpInverseCutoffs) || (p.hpInverseCutoffs != appliedParams.hpInverseCutoffs)
+        let inverseOrderChanged = (p.lpInverseOrder != appliedParams.lpInverseOrder) || (p.hpInverseOrder != appliedParams.hpInverseOrder)
+
         // If we're already ramping, just update targets to the newest request.
         if cutoffRamp.isActive {
             cutoffRamp.targetLp = p.lpCutoffs
@@ -2141,6 +2182,16 @@ final class AudioEngineManager: ObservableObject {
             appliedParams.hpOrder = p.hpOrder
             appliedParams.lpCutoffs = p.lpCutoffs
             appliedParams.hpCutoffs = p.hpCutoffs
+            appliedParams.lpInverse = p.lpInverse
+            appliedParams.hpInverse = p.hpInverse
+            appliedParams.lpInverseCutoffs = p.lpInverseCutoffs
+            appliedParams.hpInverseCutoffs = p.hpInverseCutoffs
+            appliedParams.lpInverseOrder = p.lpInverseOrder
+            appliedParams.hpInverseOrder = p.hpInverseOrder
+            // Apply inverse changes immediately (not part of the cutoff ramp)
+            if inverseChanged || inverseCutoffChanged || inverseOrderChanged {
+                applyInverseFilterParams(p)
+            }
             return
         }
 
@@ -2151,28 +2202,36 @@ final class AudioEngineManager: ObservableObject {
             // Apply directly; this may rebuild filters. Try to avoid resetState on pure cutoff changes.
             applyFilterParams(p)
             cutoffRamp.reset()
+            appliedParams = p
             return
         }
 
-        if cutoffsChanged {
-            // Setup ramp
-            let rampFrames = max(1, Int((cutoffRampSeconds * sr).rounded()))
-            cutoffRamp.isActive = true
-            cutoffRamp.totalFrames = rampFrames
-            cutoffRamp.remainingFrames = rampFrames
+        if cutoffsChanged || inverseChanged || inverseCutoffChanged || inverseOrderChanged {
+            // Apply inverse changes immediately (no ramp needed for single-value inverse cutoffs)
+            if inverseChanged || inverseCutoffChanged || inverseOrderChanged {
+                applyInverseFilterParams(p)
+            }
 
-            cutoffRamp.startLp = appliedParams.lpCutoffs
-            cutoffRamp.targetLp = p.lpCutoffs
-            cutoffRamp.startHp = appliedParams.hpCutoffs
-            cutoffRamp.targetHp = p.hpCutoffs
+            if cutoffsChanged {
+                // Setup ramp
+                let rampFrames = max(1, Int((cutoffRampSeconds * sr).rounded()))
+                cutoffRamp.isActive = true
+                cutoffRamp.totalFrames = rampFrames
+                cutoffRamp.remainingFrames = rampFrames
 
-            // Make sure arrays are same length for interpolation
-            let lpCount = max(cutoffRamp.startLp.count, cutoffRamp.targetLp.count)
-            let hpCount = max(cutoffRamp.startHp.count, cutoffRamp.targetHp.count)
-            cutoffRamp.startLp += Array(repeating: cutoffRamp.startLp.last ?? 15_000.0, count: max(0, lpCount - cutoffRamp.startLp.count))
-            cutoffRamp.targetLp += Array(repeating: cutoffRamp.targetLp.last ?? 15_000.0, count: max(0, lpCount - cutoffRamp.targetLp.count))
-            cutoffRamp.startHp += Array(repeating: cutoffRamp.startHp.last ?? 20.0, count: max(0, hpCount - cutoffRamp.startHp.count))
-            cutoffRamp.targetHp += Array(repeating: cutoffRamp.targetHp.last ?? 20.0, count: max(0, hpCount - cutoffRamp.targetHp.count))
+                cutoffRamp.startLp = appliedParams.lpCutoffs
+                cutoffRamp.targetLp = p.lpCutoffs
+                cutoffRamp.startHp = appliedParams.hpCutoffs
+                cutoffRamp.targetHp = p.hpCutoffs
+
+                // Make sure arrays are same length for interpolation
+                let lpCount = max(cutoffRamp.startLp.count, cutoffRamp.targetLp.count)
+                let hpCount = max(cutoffRamp.startHp.count, cutoffRamp.targetHp.count)
+                cutoffRamp.startLp += Array(repeating: cutoffRamp.startLp.last ?? 15_000.0, count: max(0, lpCount - cutoffRamp.startLp.count))
+                cutoffRamp.targetLp += Array(repeating: cutoffRamp.targetLp.last ?? 15_000.0, count: max(0, lpCount - cutoffRamp.targetLp.count))
+                cutoffRamp.startHp += Array(repeating: cutoffRamp.startHp.last ?? 20.0, count: max(0, hpCount - cutoffRamp.startHp.count))
+                cutoffRamp.targetHp += Array(repeating: cutoffRamp.targetHp.last ?? 20.0, count: max(0, hpCount - cutoffRamp.targetHp.count))
+            }
 
             // Update appliedParams to the latest requested (so future comparisons work)
             appliedParams = p
@@ -2181,6 +2240,57 @@ final class AudioEngineManager: ObservableObject {
         // Step ramp this buffer (may run multiple buffers to complete)
         if cutoffRamp.isActive {
             stepCutoffRamp(bufferFrames: n)
+        }
+    }
+
+
+    /// Applies only inverse-filter parameter changes (toggle or cutoff).
+    /// Must be called under `dspLock`.
+    private func applyInverseFilterParams(_ p: FilterParams) {
+        let sr = max(self.sampleRate, 8_000)
+        let lpInvOrder = min(max(p.lpInverseOrder, 0), 8)
+        let lpInvCutoffs = p.lpInverseCutoffs.isEmpty ? [15_000.0] : p.lpInverseCutoffs
+        let hpInvOrder = min(max(p.hpInverseOrder, 0), 8)
+        let hpInvCutoffs = p.hpInverseCutoffs.isEmpty ? [20.0] : p.hpInverseCutoffs
+
+        // Low-pass inverse
+        if p.lpInverse, lpInvOrder > 0 {
+            if var lpInv = lowPassInverseFilter {
+                lpInv.kind = .lowpass
+                lpInv.sampleRate = sr
+                lpInv.cutoffs = lpInvCutoffs
+                lpInv.order = lpInvOrder
+                lpInv.filterCompensation = p.lpCompensation
+                lpInv.inverse = true
+                lpInv.rebuild(resetState: false)
+                lowPassInverseFilter = lpInv
+            } else {
+                lowPassInverseFilter = IntegerRCCascadeFilter(kind: .lowpass, sampleRate: sr, cutoffs: lpInvCutoffs, order: lpInvOrder)
+                lowPassInverseFilter?.inverse = true
+                lowPassInverseFilter?.rebuild(resetState: true)
+            }
+        } else {
+            lowPassInverseFilter = nil
+        }
+
+        // High-pass inverse
+        if p.hpInverse, hpInvOrder > 0 {
+            if var hpInv = highPassInverseFilter {
+                hpInv.kind = .highpass
+                hpInv.sampleRate = sr
+                hpInv.cutoffs = hpInvCutoffs
+                hpInv.order = hpInvOrder
+                hpInv.filterCompensation = p.hpCompensation
+                hpInv.inverse = true
+                hpInv.rebuild(resetState: false)
+                highPassInverseFilter = hpInv
+            } else {
+                highPassInverseFilter = IntegerRCCascadeFilter(kind: .highpass, sampleRate: sr, cutoffs: hpInvCutoffs, order: hpInvOrder)
+                highPassInverseFilter?.inverse = true
+                highPassInverseFilter?.rebuild(resetState: true)
+            }
+        } else {
+            highPassInverseFilter = nil
         }
     }
 
@@ -2206,7 +2316,7 @@ final class AudioEngineManager: ObservableObject {
                 let av = (i < a.count) ? a[i] : (a.last ?? 0)
                 let bv = (i < b.count) ? b[i] : (b.last ?? 0)
                 out[i] = av + (bv - av) * t
-            }
+        }
             return out
         }
 
@@ -2282,7 +2392,7 @@ final class AudioEngineManager: ObservableObject {
                 return "输出波形"
             case .conditioned:
                 return "触发滤波波形"
-            }
+        }
         }
     }
     private let triggerCrossingHysteresisRatio: Double = 0.18
@@ -2299,7 +2409,7 @@ final class AudioEngineManager: ObservableObject {
         didSet {
             if triggerSourceMode != oldValue {
                 resetTrigger()
-            }
+        }
         }
     }
 
@@ -2416,10 +2526,10 @@ final class AudioEngineManager: ObservableObject {
                     triggerState.estimatedPeriodSamples = measuredPeriod
                 } else {
                     estimatedPeriod = triggerState.estimatedPeriodSamples
-                }
+            }
             } else {
                 estimatedPeriod = triggerState.estimatedPeriodSamples
-            }
+        }
         } else {
             estimatedPeriod = triggerState.estimatedPeriodSamples
         }
@@ -2445,14 +2555,14 @@ final class AudioEngineManager: ObservableObject {
                 if armed, slopePass, prev < lowThreshold, current >= highThreshold {
                     crossings.append((i, slope))
                     armed = false
-                }
+            }
             } else {
                 if current >= highThreshold { armed = true }
                 if armed, slopePass, prev > highThreshold, current <= lowThreshold {
                     crossings.append((i, slope))
                     armed = false
-                }
             }
+        }
         }
 
         // Keep robustness at low-SNR sweep segments: if hysteresis was too strict,
@@ -2470,8 +2580,8 @@ final class AudioEngineManager: ObservableObject {
                     if referenceSamples[i - 1] > threshold, referenceSamples[i] <= threshold {
                         crossings.append((i, slope))
                     }
-                }
             }
+        }
         }
 
         guard !crossings.isEmpty else { return nil }
@@ -2572,7 +2682,7 @@ final class AudioEngineManager: ObservableObject {
                 edgePass = (slope > 0) && (prev < renderThreshold) && (curr >= renderThreshold)
             } else {
                 edgePass = (slope < 0) && (prev > renderThreshold) && (curr <= renderThreshold)
-            }
+        }
             if !edgePass { continue }
 
             let distanceToPredicted = abs(Double(i) - predicted)
@@ -2586,7 +2696,7 @@ final class AudioEngineManager: ObservableObject {
             if score > bestScore {
                 bestScore = score
                 bestIndex = i
-            }
+        }
         }
 
         // Fallback: if threshold crossing is unavailable, use nearest strong oriented slope.
@@ -2608,8 +2718,8 @@ final class AudioEngineManager: ObservableObject {
                 if score > bestScore {
                     bestScore = score
                     bestIndex = i
-                }
             }
+        }
         }
 
         guard let refined = bestIndex else {
@@ -2725,7 +2835,7 @@ final class AudioEngineManager: ObservableObject {
                 dot += a * b
                 e0 += a * a
                 e1 += b * b
-            }
+        }
             let denom = sqrt(max(e0 * e1, 1e-18))
             let corr = dot / denom
             // Give slightly more preference to longer periods so VVVF fundamentals
@@ -2735,7 +2845,7 @@ final class AudioEngineManager: ObservableObject {
             if score > bestScore {
                 bestScore = score
                 bestLag = lag
-            }
+        }
         }
 
         guard bestLag > 0, bestScore > 0.15 else { return previous }
@@ -2833,7 +2943,7 @@ final class AudioEngineManager: ObservableObject {
         case let (r?, l?):
             guard let previous, previous > 0 else {
                 return l
-            }
+        }
 
             let rawDrift = abs(r - previous) / max(previous, 1.0)
             let lowPassDrift = abs(l - previous) / max(previous, 1.0)
@@ -2872,7 +2982,7 @@ final class AudioEngineManager: ObservableObject {
                   let last = triggerState.lastTriggerSampleIndex,
                   period > 1 else {
                 return nil
-            }
+        }
 
             let predictedLocal = (Double(last) + period) - Double(searchWindowStartSampleIndex)
             let neighborhood = max(period * triggerPredictionNeighborhoodRatio, 2.0)
@@ -2896,7 +3006,7 @@ final class AudioEngineManager: ObservableObject {
                   let last = triggerState.lastTriggerSampleIndex,
                   period > 1 else {
                 return scopedCrossings
-            }
+        }
 
             let minDelta = period * (1.0 - triggerMaxPredictionErrorRatio)
             let maxDelta = period * (1.0 + triggerMaxPredictionErrorRatio)
@@ -2904,7 +3014,7 @@ final class AudioEngineManager: ObservableObject {
                 let globalIndex = searchWindowStartSampleIndex + crossing.index
                 let delta = Double(globalIndex - last)
                 return delta >= minDelta && delta <= maxDelta
-            }
+        }
             return filtered.isEmpty ? scopedCrossings : filtered
         }()
 
@@ -2919,7 +3029,7 @@ final class AudioEngineManager: ObservableObject {
                let last = triggerState.lastTriggerSampleIndex,
                (globalIndex - last) < holdoffSamples {
                 continue
-            }
+        }
 
             let slopeScore = Double(abs(crossing.slope) / maxAbsSlope)
             let anchorScore = 1.0 - min(abs(Double(crossing.index - preferredAnchor)) / anchorRange, 1.0)
@@ -2946,11 +3056,11 @@ final class AudioEngineManager: ObservableObject {
                 if halfCycleError <= halfCycleTolerance {
                     let closeness = 1.0 - min(halfCycleError / halfCycleTolerance, 1.0)
                     halfCycleAliasPenalty = triggerHalfCycleAliasPenalty * closeness
-                }
+            }
 
                 let emaScaledSigma = max(period * max(0.06, triggerState.phaseErrorRatioEMA * 0.8), 1.0)
                 phaseContinuityScore = exp(-(error * error) / (2.0 * emaScaledSigma * emaScaledSigma))
-            }
+        }
 
             let symmetryScore = halfWaveSymmetryScore(
                 at: crossing.index,
@@ -2987,7 +3097,7 @@ final class AudioEngineManager: ObservableObject {
         scored.sort { lhs, rhs in
             if lhs.score == rhs.score {
                 return lhs.predictionErrorRatio < rhs.predictionErrorRatio
-            }
+        }
             return lhs.score > rhs.score
         }
 
@@ -3007,7 +3117,7 @@ final class AudioEngineManager: ObservableObject {
                predictionClearlyBetter,
                scorePenaltyForSticking < triggerPhaseStickinessMargin {
                 return predictedCandidate.index
-            }
+        }
         }
 
         if best.score >= triggerMinimumConfidenceForAcceptance {
@@ -3040,10 +3150,10 @@ final class AudioEngineManager: ObservableObject {
                 let globalIndex = searchWindowStartSampleIndex + crossing.index
                 let delta = Double(globalIndex - last)
                 return delta >= minDelta && delta <= maxDelta
-            }
+        }
             if phaseLocked.count >= 4 {
                 return compactByStride(phaseLocked, maxCount: triggerMaxCrossingsToScore)
-            }
+        }
         }
 
         return compactByStride(crossings, maxCount: triggerMaxCrossingsToScore)
@@ -3062,12 +3172,12 @@ final class AudioEngineManager: ObservableObject {
             if left >= 0 {
                 before += Double(samples[left])
                 beforeCount += 1
-            }
+        }
             let right = crossing + offset
             if right < samples.count {
                 after += Double(samples[right])
                 afterCount += 1
-            }
+        }
         }
 
         guard beforeCount > 0, afterCount > 0 else { return 0 }

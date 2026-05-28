@@ -24,7 +24,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
-		0509CCBE2F0D4913006050B9 /* Oscope.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Oscope.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		0509CCBE2F0D4913006050B9 /* MoHa-Studio.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "MoHa-Studio.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		0509CCCE2F0D4915006050B9 /* OscopeTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = OscopeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		0509CCD82F0D4915006050B9 /* OscopeUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = OscopeUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -98,7 +98,7 @@
 		0509CCBF2F0D4913006050B9 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				0509CCBE2F0D4913006050B9 /* Oscope.app */,
+				0509CCBE2F0D4913006050B9 /* MoHa-Studio.app */,
 				0509CCCE2F0D4915006050B9 /* OscopeTests.xctest */,
 				0509CCD82F0D4915006050B9 /* OscopeUITests.xctest */,
 			);
@@ -127,7 +127,7 @@
 			packageProductDependencies = (
 			);
 			productName = Oscope;
-			productReference = 0509CCBE2F0D4913006050B9 /* Oscope.app */;
+			productReference = 0509CCBE2F0D4913006050B9 /* MoHa-Studio.app */;
 			productType = "com.apple.product-type.application";
 		};
 		0509CCCD2F0D4915006050B9 /* OscopeTests */ = {
@@ -435,7 +435,7 @@
 				);
 				MARKETING_VERSION = 0.12.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.leleli.WaveStudio;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = "MoHa-Studio";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
@@ -473,7 +473,7 @@
 				);
 				MARKETING_VERSION = 0.12.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.leleli.WaveStudio;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = "MoHa-Studio";
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
