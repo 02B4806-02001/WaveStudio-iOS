@@ -880,6 +880,11 @@ final class AudioEngineManager: ObservableObject {
             for i in 0..<out.count { out[i] *= gain }
         }
 
+        // Step cutoff ramp every buffer for smooth transitions
+        if cutoffRamp.isActive {
+            stepCutoffRamp(bufferFrames: n)
+        }
+
         // HP inverse (undo external HP) → HP → LP inverse (undo external LP) → LP → EQ
         if self.highPassInverseEnabled, var hpInv = self.highPassInverseFilter {
             hpInv.process(&out)
@@ -1905,6 +1910,10 @@ final class AudioEngineManager: ObservableObject {
             for i in 0..<out.count { out[i] *= gain }
         }
 
+        if cutoffRamp.isActive {
+            stepCutoffRamp(bufferFrames: n)
+        }
+
         // HP inverse → HP → LP inverse → LP → EQ
         if self.highPassInverseEnabled, var hpInv = self.highPassInverseFilter {
             hpInv.process(&out)
@@ -2324,15 +2333,17 @@ final class AudioEngineManager: ObservableObject {
         let hpNow = lerpArray(cutoffRamp.startHp, cutoffRamp.targetHp, t: t)
 
         // Apply intermediate cutoffs WITHOUT resetting state.
-        if lowPassFilter != nil {
-            lowPassFilter?.sampleRate = sr
-            lowPassFilter?.cutoffs = lpNow
-            lowPassFilter?.rebuild(resetState: false)
+        if var lp = lowPassFilter {
+            lp.sampleRate = sr
+            lp.cutoffs = lpNow
+            lp.rebuild(resetState: false)
+            lowPassFilter = lp
         }
-        if highPassFilter != nil {
-            highPassFilter?.sampleRate = sr
-            highPassFilter?.cutoffs = hpNow
-            highPassFilter?.rebuild(resetState: false)
+        if var hp = highPassFilter {
+            hp.sampleRate = sr
+            hp.cutoffs = hpNow
+            hp.rebuild(resetState: false)
+            highPassFilter = hp
         }
 
         cutoffRamp.remainingFrames = remainingAfter

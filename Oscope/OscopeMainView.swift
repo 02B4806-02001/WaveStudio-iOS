@@ -117,6 +117,8 @@ struct OscopeMainView: View {
 
     // Extra high-pass slider states (30Hz - 2000Hz)
     @State private var extraHighPassSliderValues: [Double] = Array(repeating: 0.0, count: 8)
+    // Extra low-pass slider states (800Hz - 30000Hz)
+    @State private var extraLowPassSliderValues: [Double] = Array(repeating: 1.0, count: 8)
     // Extra low-pass inverse slider states
     @State private var extraLowPassInverseSliderValues: [Double] = Array(repeating: 1.0, count: 8)
     // Extra high-pass inverse slider states
@@ -167,13 +169,16 @@ struct OscopeMainView: View {
         _highPassInverseOrder = State(initialValue: audio.highPassInverseOrder)
 
         // Initialize extra HP slider values – default to minimum to avoid influencing main cutoff
-        let defaultExtraHz = Self.extraHpMin   // <-- 改为固定 30 Hz
+        let defaultExtraHay = Self.extraHpMin   // <-- 改为固定 30 Hz
 
-        var extraVals = [Double]()
+        var extraHpVals = [Double]()
         for _ in 0..<8 {
-            extraVals.append(Self.extraHpSliderFromHz(defaultExtraHz))
+            extraHpVals.append(Self.extraHpSliderFromHz(defaultExtraHay))
         }
-        _extraHighPassSliderValues = State(initialValue: extraVals)
+        _extraHighPassSliderValues = State(initialValue: extraHpVals)
+
+        // Initialize extra LP slider values – default to max (30000Hz)
+        _extraLowPassSliderValues = State(initialValue: Array(repeating: 1.0, count: 8))
     }
 
     var body: some View {
@@ -466,13 +471,14 @@ struct OscopeMainView: View {
                 audio.lowPassOrder = newOrder
 
                 if newOrder > oldOrder {
-                    // New stages default to the current main cutoff
-                    let targetHz = lowPassCutoffHz
                     let startIdx = max(0, oldOrder - 1)
                     let endIdx = max(0, newOrder - 1)
                     for i in startIdx..<endIdx {
                         if i < audio.lowPassExtraCutoffs.count {
-                            audio.lowPassExtraCutoffs[i] = targetHz
+                            audio.lowPassExtraCutoffs[i] = 30000
+                        }
+                        if i < extraLowPassSliderValues.count {
+                            extraLowPassSliderValues[i] = 1.0
                         }
                     }
                 }
@@ -494,6 +500,34 @@ struct OscopeMainView: View {
                             if i < audio.highPassExtraCutoffs.count {
                                 audio.highPassExtraCutoffs[i] = (targetHz * 10).rounded() / 10
                             }
+                        }
+                    }
+                }
+            }
+            .onChange(of: lowPassInverseOrder) { oldOrder, newOrder in
+                if newOrder > oldOrder {
+                    let startIdx = max(0, oldOrder - 1)
+                    let endIdx = max(0, newOrder - 1)
+                    for i in startIdx..<endIdx {
+                        if i < audio.lowPassInverseExtraCutoffs.count {
+                            audio.lowPassInverseExtraCutoffs[i] = 30000
+                        }
+                        if i < extraLowPassInverseSliderValues.count {
+                            extraLowPassInverseSliderValues[i] = 1.0
+                        }
+                    }
+                }
+            }
+            .onChange(of: highPassInverseOrder) { oldOrder, newOrder in
+                if newOrder > oldOrder {
+                    let startIdx = max(0, oldOrder - 1)
+                    let endIdx = max(0, newOrder - 1)
+                    for i in startIdx..<endIdx {
+                        if i < audio.highPassInverseExtraCutoffs.count {
+                            audio.highPassInverseExtraCutoffs[i] = 20
+                        }
+                        if i < extraHighPassInverseSliderValues.count {
+                            extraHighPassInverseSliderValues[i] = 0.0
                         }
                     }
                 }
@@ -833,6 +867,48 @@ struct OscopeMainView: View {
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                                 .padding(.top, -6)
+
+                                if lowPassOrder > 1 {
+                                    ForEach(1..<lowPassOrder, id: \.self) { stageIndex in
+                                        let arrayIndex = stageIndex - 1
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            HStack {
+                                                Text("第 \(stageIndex + 1) 级截止")
+                                                Spacer()
+                                                if arrayIndex < audio.lowPassExtraCutoffs.count {
+                                                    Text(String(format: "%.0f Hz", audio.lowPassExtraCutoffs[arrayIndex]))
+                                                        .font(.system(.body, design: .monospaced))
+                                                        .foregroundStyle(.secondary)
+                                                }
+                                            }
+                                            Slider(value: Binding(
+                                                get: {
+                                                    guard arrayIndex < extraLowPassSliderValues.count else { return 0 }
+                                                    return extraLowPassSliderValues[arrayIndex]
+                                                },
+                                                set: { v in
+                                                    if arrayIndex < extraLowPassSliderValues.count {
+                                                        extraLowPassSliderValues[arrayIndex] = v
+                                                        var hz = lowPassHzFromSlider(v)
+                                                        hz = quantizeLowPassCutoffHz(hz)
+                                                        if arrayIndex < audio.lowPassExtraCutoffs.count {
+                                                            audio.lowPassExtraCutoffs[arrayIndex] = hz
+                                                        }
+                                                    }
+                                                }
+                                            ), in: 0...1)
+                                            HStack {
+                                                Text(String(format: "%.0f", minLowPassCutoff))
+                                                Spacer()
+                                                Text(String(format: "%.0f", maxLowPassCutoff))
+                                            }
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                            .padding(.top, -6)
+                                        }
+                                        .padding(.top, 4)
+                                    }
+                                }
 
                             }
                         } label: {
