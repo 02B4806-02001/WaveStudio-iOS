@@ -338,10 +338,10 @@ final class AudioEngineManager: ObservableObject {
     @Published var lowPassEnabled: Bool = true { didSet { updateFilterParams() } }
     /// High-pass enable switch.
     @Published var highPassEnabled: Bool = true { didSet { updateFilterParams() } }
-    /// High‑pass inverse enable – undoes an external HP filter.
-    @Published var highPassInverseEnabled: Bool = false { didSet { updateFilterParams() } }
-    /// Low‑pass inverse enable – undoes an external LP filter.
-    @Published var lowPassInverseEnabled: Bool = false { didSet { updateFilterParams() } }
+    /// High‑pass inverse is always enabled (like forward filters).
+    let highPassInverseEnabled: Bool = true
+    /// Low‑pass inverse is always enabled (like forward filters).
+    let lowPassInverseEnabled: Bool = true
 
 
     /// Integer order (0...8 suggested) for low-pass.
@@ -439,8 +439,8 @@ final class AudioEngineManager: ObservableObject {
             hpOrder: highPassOrder,
             hpCutoffs: hpCs,
             hpCompensation: filterCompensationEnabled,
-            hpInverse: highPassInverseEnabled,
-            lpInverse: lowPassInverseEnabled,
+            hpInverse: true,
+            lpInverse: true,
             hpInverseCutoffs: hpInvCs,
             lpInverseCutoffs: lpInvCs,
             lpInverseOrder: lowPassInverseOrder,
