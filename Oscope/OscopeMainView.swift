@@ -475,7 +475,7 @@ struct OscopeMainView: View {
                     let endIdx = max(0, newOrder - 1)
                     for i in startIdx..<endIdx {
                         if i < audio.lowPassExtraCutoffs.count {
-                            audio.lowPassExtraCutoffs[i] = 20000
+                            audio.lowPassExtraCutoffs[i] = 30000
                         }
                         if i < extraLowPassSliderValues.count {
                             extraLowPassSliderValues[i] = 1.0
@@ -510,7 +510,7 @@ struct OscopeMainView: View {
                     let endIdx = max(0, newOrder - 1)
                     for i in startIdx..<endIdx {
                         if i < audio.lowPassInverseExtraCutoffs.count {
-                            audio.lowPassInverseExtraCutoffs[i] = 20000
+                            audio.lowPassInverseExtraCutoffs[i] = 30000
                         }
                         if i < extraLowPassInverseSliderValues.count {
                             extraLowPassInverseSliderValues[i] = 1.0
