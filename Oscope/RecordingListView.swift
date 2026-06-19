@@ -493,22 +493,26 @@ fileprivate struct RecordingRow: View {
             if isExpanded {
                 VStack(spacing: 6) {
                     // Toggle: 滤波前 / 滤波后
-                    if item.rawURL != nil {
-                        HStack(spacing: 8) {
-                            Text("滤波后")
-                                .font(.caption)
-                                .foregroundColor(playRawVersion ? .secondary : .primary)
-                            Toggle("", isOn: $playRawVersion)
-                                .labelsHidden()
-                                .toggleStyle(.switch)
-                                .controlSize(.mini)
-                            Text("滤波前")
-                                .font(.caption)
-                                .foregroundColor(playRawVersion ? .primary : .secondary)
-                            Spacer()
+                    HStack(spacing: 8) {
+                        Text("滤波后")
+                            .font(.caption)
+                            .foregroundColor(playRawVersion ? .secondary : .primary)
+                        Toggle("", isOn: $playRawVersion)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.mini)
+                            .disabled(item.rawURL == nil)
+                        Text("滤波前")
+                            .font(.caption)
+                            .foregroundColor(playRawVersion ? .primary : .secondary)
+                        if item.rawURL == nil {
+                            Text("（新录音可用）")
+                                .font(.caption2)
+                                .foregroundColor(.secondary)
                         }
-                        .padding(.horizontal, 8)
+                        Spacer()
                     }
+                    .padding(.horizontal, 8)
 
                     LocalPlayerView(url: activeURL, key: activeURL)
                         .id(activeURL)
