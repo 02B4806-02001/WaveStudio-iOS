@@ -25,7 +25,10 @@ struct RecordingListView: View {
 
     // Playback state (Voice Memos-style: the tapped row expands into a player row)
     @State private var expandedPlayerURL: URL?
+    @State private var expandedPlayerRawURL: URL?
     @State private var playerExpanded: Bool = false
+    /// When true, the player + share use the raw (pre-filter) version; false = filtered.
+    @State private var playRawVersion: Bool = false
 
     // Rename prefix feature
     @AppStorage("renamePrefixEnabled") private var renamePrefixEnabled: Bool = true
@@ -179,7 +182,9 @@ struct RecordingListView: View {
                                 }
 
                                 Button {
-                                    let toShare = audio.recordings.filter { selectedIDs.contains($0.id) }.map { $0.url }
+                                    let toShare = audio.recordings.filter { selectedIDs.contains($0.id) }.map { item in
+                                        playRawVersion ? (item.rawURL ?? item.url) : item.url
+                                    }
                                     shareURLs = toShare
                                 } label: {
                                     Image(systemName: "square.and.arrow.up")
@@ -230,6 +235,7 @@ struct RecordingListView: View {
                             isSelecting: isSelecting,
                             isSelected: selectedIDs.contains(item.id),
                             isExpanded: (expandedPlayerURL == item.url),
+                            playRawVersion: $playRawVersion,
                             onSelectToggle: {
                                 if selectedIDs.contains(item.id) { selectedIDs.remove(item.id) }
                                 else { selectedIDs.insert(item.id) }
@@ -251,7 +257,10 @@ struct RecordingListView: View {
                                     togglePlayer(for: item)
                                 }
                             },
-                            onShare: { shareURLs = [item.url] },
+                            onShare: {
+                                let url = playRawVersion ? (item.rawURL ?? item.url) : item.url
+                                shareURLs = [url]
+                            },
                             onDelete: { audio.deleteRecording(item) },
                             onRename: {
                                 renameTarget = item
@@ -308,10 +317,14 @@ struct RecordingListView: View {
         withAnimation(.default) {
             if expandedPlayerURL == item.url {
                 expandedPlayerURL = nil
+                expandedPlayerRawURL = nil
                 playerExpanded = false
+                playRawVersion = false
             } else {
                 expandedPlayerURL = item.url
+                expandedPlayerRawURL = item.rawURL
                 playerExpanded = true
+                playRawVersion = false
             }
         }
     }
@@ -405,12 +418,20 @@ fileprivate struct RecordingRow: View {
     let isSelected: Bool
     let isExpanded: Bool
 
+    @Binding var playRawVersion: Bool
+
     let onSelectToggle: () -> Void
     let onTapBody: () -> Void
     let onLongPress: () -> Void
     let onShare: () -> Void
     let onDelete: () -> Void
     let onRename: () -> Void
+
+    /// The URL currently selected for playback / sharing.
+    private var activeURL: URL {
+        if playRawVersion, let raw = item.rawURL { return raw }
+        return item.url
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -470,8 +491,29 @@ fileprivate struct RecordingRow: View {
             .padding(.horizontal, 4)
 
             if isExpanded {
-                LocalPlayerView(url: item.url)
-                    .padding(.bottom, 8)
+                VStack(spacing: 6) {
+                    // Toggle: 滤波前 / 滤波后
+                    if item.rawURL != nil {
+                        HStack(spacing: 8) {
+                            Text("滤波后")
+                                .font(.caption)
+                                .foregroundColor(playRawVersion ? .secondary : .primary)
+                            Toggle("", isOn: $playRawVersion)
+                                .labelsHidden()
+                                .toggleStyle(.switch)
+                                .controlSize(.mini)
+                            Text("滤波前")
+                                .font(.caption)
+                                .foregroundColor(playRawVersion ? .primary : .secondary)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 8)
+                    }
+
+                    LocalPlayerView(url: activeURL, key: activeURL)
+                        .id(activeURL)
+                }
+                .padding(.bottom, 8)
             }
         }
     }
@@ -558,6 +600,7 @@ fileprivate struct SelectableDeletedRow: View {
 
 fileprivate struct LocalPlayerView: View {
     let url: URL
+    let key: URL  // forces rebuild when switching pre/post
     @State private var player: AVAudioPlayer?
     @State private var isPlaying: Bool = false
     @State private var currentTime: TimeInterval = 0

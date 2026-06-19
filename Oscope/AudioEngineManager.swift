@@ -514,7 +514,10 @@ final class AudioEngineManager: ObservableObject {
     // Recording
     struct RecordingItem: Identifiable, Equatable {
         let id: UUID
+        /// Post-filter (current) audio — the primary file shown in the list.
         let url: URL
+        /// Pre-filter (raw) audio — saved alongside the filtered file.
+        let rawURL: URL?
         let createdAt: Date
         let durationSeconds: Double
 
@@ -531,6 +534,7 @@ final class AudioEngineManager: ObservableObject {
     private static let recordQueueKey = DispatchSpecificKey<Void>()
 
     private var recordingFile: AVAudioFile?
+    private var recordingRawFile: AVAudioFile?
     private var recordingFormat: AVAudioFormat?
     private var recordingStartedAt: Date?
     private var recordingAccumulatedSeconds: TimeInterval = 0
@@ -976,8 +980,8 @@ final class AudioEngineManager: ObservableObject {
         
         os_unfair_lock_unlock(&self.dspLock)
 
-        // Recording should write the filtered (post-gain, post-filter if enabled) signal
-        if self.isRecording { self.writeFilteredSamplesAsync(out) }
+        // Recording should write both raw (pre-DSP) and filtered (post-DSP) signals
+        if self.isRecording { self.writeRecordingSamplesAsync(raw: samples, filtered: out) }
         self.emitFilteredSamples(out)
     }
 
@@ -1321,12 +1325,18 @@ final class AudioEngineManager: ObservableObject {
         recordQueue.async { [weak self] in
             guard let self else { return }
             if self.recordingFormat == nil { self.recordingFormat = AVAudioFormat(standardFormatWithSampleRate: self.sampleRate, channels: 1) }
-            let url = Self.makeNewRecordingURL()
+            let filteredURL = Self.makeNewRecordingURL()
+            let rawURL = Self.makeRawURL(forFilteredURL: filteredURL)
             let settings: [String: Any] = [ AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: self.sampleRate, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 128_000 ]
             do {
-                self.recordingFile = try AVAudioFile(forWriting: url, settings: settings)
+                self.recordingFile = try AVAudioFile(forWriting: filteredURL, settings: settings)
+                self.recordingRawFile = try AVAudioFile(forWriting: rawURL, settings: settings)
             } catch {
                 self.recordingFile = nil
+                self.recordingRawFile = nil
+                // Clean up any partially created files
+                try? FileManager.default.removeItem(at: filteredURL)
+                try? FileManager.default.removeItem(at: rawURL)
                 DispatchQueue.main.async {
                     self.isRecording = false
                     self.isRecordingPaused = false
@@ -1359,6 +1369,7 @@ final class AudioEngineManager: ObservableObject {
         let block = { [weak self] in
             guard let self else { return }
             self.recordingFile = nil
+            self.recordingRawFile = nil
             DispatchQueue.main.async {
                 self.isRecording = false
                 self.isRecordingPaused = false
@@ -1374,16 +1385,34 @@ final class AudioEngineManager: ObservableObject {
         }
     }
 
-    private func writeFilteredSamplesAsync(_ samples: [Float]) {
+    private func writeRecordingSamplesAsync(raw: [Float], filtered: [Float]) {
         recordQueue.async { [weak self] in
             guard let self else { return }
             guard self.isRecording, !self.isRecordingPaused else { return }
-            guard let file = self.recordingFile, let fmt = self.recordingFormat else { return }
-            let frameCount = AVAudioFrameCount(samples.count)
-            guard let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: frameCount) else { return }
-            buf.frameLength = frameCount
-            if let dst = buf.floatChannelData?[0] { dst.update(from: samples, count: samples.count) }
-            do { try file.write(from: buf) } catch { self.recordingFile = nil; DispatchQueue.main.async { self.isRecording = false; self.isRecordingPaused = false } }
+            guard let file = self.recordingFile, let rawFile = self.recordingRawFile, let fmt = self.recordingFormat else { return }
+            let fc = AVAudioFrameCount(filtered.count)
+            let rc = AVAudioFrameCount(raw.count)
+
+            // Write filtered (post-DSP)
+            if let bufF = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: fc) {
+                bufF.frameLength = fc
+                if let dst = bufF.floatChannelData?[0] { dst.update(from: filtered, count: filtered.count) }
+                do { try file.write(from: bufF) } catch {
+                    self.recordingFile = nil; self.recordingRawFile = nil
+                    DispatchQueue.main.async { self.isRecording = false; self.isRecordingPaused = false }
+                    return
+                }
+            }
+
+            // Write raw (pre-DSP)
+            if let bufR = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: rc) {
+                bufR.frameLength = rc
+                if let dst = bufR.floatChannelData?[0] { dst.update(from: raw, count: raw.count) }
+                do { try rawFile.write(from: bufR) } catch {
+                    self.recordingFile = nil; self.recordingRawFile = nil
+                    DispatchQueue.main.async { self.isRecording = false; self.isRecordingPaused = false }
+                }
+            }
         }
     }
 
@@ -1420,6 +1449,23 @@ final class AudioEngineManager: ObservableObject {
         }
     }
 
+    /// Derives the raw (pre-filter) file URL from the filtered file URL.
+    /// "录音 1.m4a" → "录音 1.raw.m4a"
+    static func makeRawURL(forFilteredURL url: URL) -> URL {
+        let base = url.deletingPathExtension().lastPathComponent
+        let ext = url.pathExtension
+        return url.deletingLastPathComponent().appendingPathComponent("\(base).raw.\(ext)")
+    }
+
+    /// Returns the paired filtered URL given a raw URL, or nil if not a raw file.
+    static func filteredURL(fromRawURL rawURL: URL) -> URL? {
+        let name = rawURL.deletingPathExtension().lastPathComponent
+        guard name.hasSuffix(".raw") else { return nil }
+        let base = String(name.dropLast(4)) // drop ".raw"
+        let ext = rawURL.pathExtension
+        return rawURL.deletingLastPathComponent().appendingPathComponent("\(base).\(ext)")
+    }
+
     func reloadRecordingsFromDisk() {
         // Ensure legacy recordings are migrated before building the list.
         migrateLegacyRecordingsIfNeeded()
@@ -1432,15 +1478,51 @@ final class AudioEngineManager: ObservableObject {
 
         let supportedExts: Set<String> = ["m4a", "wav", "caf", "aif", "aiff", "mp3"]
 
-        func makeItemSync(url: URL) -> RecordingItem? {
-            guard supportedExts.contains(url.pathExtension.lowercased()) else { return nil }
-            let created = (try? url.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
-            // Duration will be loaded async; start with 0 to keep UI responsive.
-            return RecordingItem(id: UUID(), url: url, createdAt: created, durationSeconds: 0)
+        // Separate filtered (primary) and raw files. Raw files are named "xxx.raw.m4a".
+        func isRawFile(_ url: URL) -> Bool {
+            let name = url.deletingPathExtension().lastPathComponent
+            return name.hasSuffix(".raw")
         }
 
-        let recItems = recURLs.compactMap { makeItemSync(url: $0) }.sorted { $0.createdAt > $1.createdAt }
-        let delItems = delURLs.compactMap { makeItemSync(url: $0) }.sorted { $0.createdAt > $1.createdAt }
+        func makeItemSync(url: URL, rawURL: URL?) -> RecordingItem? {
+            guard supportedExts.contains(url.pathExtension.lowercased()) else { return nil }
+            let created = (try? url.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
+            return RecordingItem(id: UUID(), url: url, rawURL: rawURL, createdAt: created, durationSeconds: 0)
+        }
+
+        // Build paired items
+        func pairedItems(from urls: [URL]) -> [RecordingItem] {
+            let rawURLs = urls.filter { isRawFile($0) }
+            let filteredURLs = urls.filter { !isRawFile($0) }
+            var rawMap: [String: URL] = [:]
+            for r in rawURLs {
+                rawMap[r.lastPathComponent] = r
+            }
+
+            var items: [RecordingItem] = []
+            for f in filteredURLs {
+                let rawName = "\(f.deletingPathExtension().lastPathComponent).raw.\(f.pathExtension)"
+                let raw = rawMap[rawName]
+                if let item = makeItemSync(url: f, rawURL: raw) {
+                    items.append(item)
+                }
+            }
+            // Also include orphaned raw files as standalone items
+            let pairedRawNames = Set(filteredURLs.compactMap { f in
+                "\(f.deletingPathExtension().lastPathComponent).raw.\(f.pathExtension)"
+            })
+            for r in rawURLs {
+                if !pairedRawNames.contains(r.lastPathComponent) {
+                    if let item = makeItemSync(url: r, rawURL: nil) {
+                        items.append(item)
+                    }
+                }
+            }
+            return items.sorted { $0.createdAt > $1.createdAt }
+        }
+
+        let recItems = pairedItems(from: recURLs)
+        let delItems = pairedItems(from: delURLs)
 
         DispatchQueue.main.async {
             self.recordings = recItems
@@ -1466,7 +1548,7 @@ final class AudioEngineManager: ObservableObject {
                 for item in recItems {
                     group.addTask {
                         let dur = await loadDurationSeconds(url: item.url)
-                        return RecordingItem(id: item.id, url: item.url, createdAt: item.createdAt, durationSeconds: dur)
+                        return RecordingItem(id: item.id, url: item.url, rawURL: item.rawURL, createdAt: item.createdAt, durationSeconds: dur)
                     }
             }
                 var out: [RecordingItem] = []
@@ -1478,7 +1560,7 @@ final class AudioEngineManager: ObservableObject {
                 for item in delItems {
                     group.addTask {
                         let dur = await loadDurationSeconds(url: item.url)
-                        return RecordingItem(id: item.id, url: item.url, createdAt: item.createdAt, durationSeconds: dur)
+                        return RecordingItem(id: item.id, url: item.url, rawURL: item.rawURL, createdAt: item.createdAt, durationSeconds: dur)
                     }
             }
                 var out: [RecordingItem] = []
@@ -1494,40 +1576,52 @@ final class AudioEngineManager: ObservableObject {
     }
 
     func deleteRecording(_ item: RecordingItem) {
-        try? move(item, to: Self.recentlyDeletedDirectory())
+        if let raw = item.rawURL { try? move(url: raw, to: Self.recentlyDeletedDirectory()) }
+        try? move(url: item.url, to: Self.recentlyDeletedDirectory())
         reloadRecordingsFromDisk()
     }
 
     /// Batch-delete: moves all to Recently Deleted.
     func deleteRecordings(_ items: [RecordingItem]) {
         guard !items.isEmpty else { return }
-        for item in items { try? move(item, to: Self.recentlyDeletedDirectory()) }
+        for item in items {
+            if let raw = item.rawURL { try? move(url: raw, to: Self.recentlyDeletedDirectory()) }
+            try? move(url: item.url, to: Self.recentlyDeletedDirectory())
+        }
         reloadRecordingsFromDisk()
     }
 
     func permanentlyDeleteRecording(_ item: RecordingItem) {
+        if let raw = item.rawURL { try? FileManager.default.removeItem(at: raw) }
         try? FileManager.default.removeItem(at: item.url)
         reloadRecordingsFromDisk()
     }
 
     func permanentlyDeleteRecordings(_ items: [RecordingItem]) {
         guard !items.isEmpty else { return }
-        for item in items { try? FileManager.default.removeItem(at: item.url) }
+        for item in items {
+            if let raw = item.rawURL { try? FileManager.default.removeItem(at: raw) }
+            try? FileManager.default.removeItem(at: item.url)
+        }
         reloadRecordingsFromDisk()
     }
 
     func restoreRecording(_ item: RecordingItem) {
-        try? move(item, to: Self.recordingsDirectory())
+        if let raw = item.rawURL { try? move(url: raw, to: Self.recordingsDirectory()) }
+        try? move(url: item.url, to: Self.recordingsDirectory())
         reloadRecordingsFromDisk()
     }
 
     func restoreRecordings(_ items: [RecordingItem]) {
         guard !items.isEmpty else { return }
-        for item in items { try? move(item, to: Self.recordingsDirectory()) }
+        for item in items {
+            if let raw = item.rawURL { try? move(url: raw, to: Self.recordingsDirectory()) }
+            try? move(url: item.url, to: Self.recordingsDirectory())
+        }
         reloadRecordingsFromDisk()
     }
 
-    /// Rename a recording file (keeps it in the same folder). The UI passes a base name without extension.
+    /// Rename a recording file (keeps it in the same folder). Also renames the paired raw file.
     func renameRecording(_ item: RecordingItem, to newName: String) throws {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -1535,14 +1629,20 @@ final class AudioEngineManager: ObservableObject {
             .appendingPathComponent(trimmed)
             .appendingPathExtension(item.url.pathExtension.isEmpty ? "m4a" : item.url.pathExtension)
         try FileManager.default.moveItem(at: item.url, to: dst)
+        if let raw = item.rawURL {
+            let rawDst = raw.deletingLastPathComponent()
+                .appendingPathComponent("\(trimmed).raw")
+                .appendingPathExtension(raw.pathExtension.isEmpty ? "m4a" : raw.pathExtension)
+            try? FileManager.default.moveItem(at: raw, to: rawDst)
+        }
         reloadRecordingsFromDisk()
     }
 
-    private func move(_ item: RecordingItem, to dir: URL) throws {
+    private func move(url: URL, to dir: URL) throws {
         let fm = FileManager.default
-        let dst = dir.appendingPathComponent(item.url.lastPathComponent)
+        let dst = dir.appendingPathComponent(url.lastPathComponent)
         if fm.fileExists(atPath: dst.path) { try fm.removeItem(at: dst) }
-        try fm.moveItem(at: item.url, to: dst)
+        try fm.moveItem(at: url, to: dst)
     }
 
     // MARK: - Start / Stop helpers
@@ -2003,7 +2103,7 @@ final class AudioEngineManager: ObservableObject {
 
         os_unfair_lock_unlock(&self.dspLock)
 
-        if self.isRecording { self.writeFilteredSamplesAsync(out) }
+        if self.isRecording { self.writeRecordingSamplesAsync(raw: samples, filtered: out) }
         self.emitFilteredSamples(out)
     }
 
