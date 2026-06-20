@@ -369,7 +369,7 @@ final class AudioEngineManager: ObservableObject {
     @Published var lowPassExtraCutoffs: [Double] = Array(repeating: 30000.0, count: 8) { didSet { updateFilterParams() } }
     
     /// Cutoff for high-pass inverse filter.
-    @Published var highPassInverseCutoffHz: Double = 30 { didSet { updateFilterParams() } }
+    @Published var highPassInverseCutoffHz: Double = 20 { didSet { updateFilterParams() } }
     /// Cutoff for low-pass inverse filter.
     @Published var lowPassInverseCutoffHz: Double = 30_000 { didSet { updateFilterParams() } }
 
@@ -507,6 +507,8 @@ final class AudioEngineManager: ObservableObject {
     private var highPassFilter: IntegerRCCascadeFilter?
     private var highPassInverseFilter: IntegerRCCascadeFilter?
     private var lowPassInverseFilter: IntegerRCCascadeFilter?
+    /// Global always-on 1Hz 1st-order DC blocker (high-pass).
+    private var dcBlocker: IntegerRCCascadeFilter?
 
     // Monitor node
     private var monitorMixer: AVAudioMixerNode?
@@ -879,6 +881,12 @@ final class AudioEngineManager: ObservableObject {
         // 2. DSP
         var out = samples
 
+        // Global DC blocker (1Hz HPF, always active)
+        if var dc = self.dcBlocker {
+            dc.process(&out)
+            self.dcBlocker = dc
+        }
+
         // apply gain first
         if gain.isFinite, gain != 1.0 {
             for i in 0..<out.count { out[i] *= gain }
@@ -889,7 +897,7 @@ final class AudioEngineManager: ObservableObject {
             stepCutoffRamp(bufferFrames: n)
         }
 
-        // HP inverse (undo external HP) → HP → LP inverse (undo external LP) → LP → EQ
+        // DC → HP inverse (undo external HP) → HP → LP inverse (undo external LP) → LP → EQ
         if self.highPassInverseEnabled, var hpInv = self.highPassInverseFilter {
             hpInv.process(&out)
             self.highPassInverseFilter = hpInv
@@ -1695,6 +1703,13 @@ final class AudioEngineManager: ObservableObject {
     private func applyFilterParams(_ p: FilterParams) {
         let sr = max(self.sampleRate, 8_000)
 
+        // Global always-on 1Hz 1st-order DC blocker
+        if var dc = dcBlocker {
+            dc.sampleRate = sr
+        } else {
+            dcBlocker = IntegerRCCascadeFilter(kind: .highpass, sampleRate: sr, cutoff: 1.0, order: 1)
+        }
+
         // --- Low Pass ---
         // Ensure we have at least one cutoff
         let lpCutoffs = p.lpCutoffs.isEmpty ? [15_000.0] : p.lpCutoffs
@@ -2006,6 +2021,13 @@ final class AudioEngineManager: ObservableObject {
         self.pushSamples(&self.rawRing, &self.rawWriteIndex, samples: samples)
 
         var out = samples
+
+        // Global DC blocker (1Hz HPF, always active)
+        if var dc = self.dcBlocker {
+            dc.process(&out)
+            self.dcBlocker = dc
+        }
+
         if gain.isFinite, gain != 1.0 {
             for i in 0..<out.count { out[i] *= gain }
         }
@@ -2014,7 +2036,7 @@ final class AudioEngineManager: ObservableObject {
             stepCutoffRamp(bufferFrames: n)
         }
 
-        // HP inverse → HP → LP inverse → LP → EQ
+        // DC → HP inverse → HP → LP inverse → LP → EQ
         if self.highPassInverseEnabled, var hpInv = self.highPassInverseFilter {
             hpInv.process(&out)
             self.highPassInverseFilter = hpInv

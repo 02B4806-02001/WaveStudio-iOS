@@ -54,7 +54,7 @@ struct OscopeMainView: View {
     private let minHighPassCutoff: Double = 20
     private let maxHighPassCutoff: Double = 10_000
 
-    private let minLowPassInverseCutoff: Double = 80
+    private let minLowPassInverseCutoff: Double = 100
     private let maxLowPassInverseCutoff: Double = 30_000
 
     private let minHighPassInverseCutoff: Double = 20
