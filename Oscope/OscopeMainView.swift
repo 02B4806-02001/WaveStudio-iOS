@@ -1426,7 +1426,8 @@ struct OscopeMainView: View {
     // MARK: - Gain display
 
     private func filteredGainDisplayStep(for multiplier: Double) -> Double {
-        if multiplier < 2.00 { return 0.05 }
+        if multiplier < 0.50 { return 0.02 }
+		if multiplier < 2.00 { return 0.05 }
         if multiplier < 5.00 { return 0.10 }
         if multiplier < 10.0 { return 0.20 }
         if multiplier < 20.0 { return 0.50 }
