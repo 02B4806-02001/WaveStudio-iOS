@@ -77,6 +77,7 @@ struct OscopeMainView: View {
     @State private var filteredSampleConsumerID: UUID?
     @State private var isClosingVideoRecorder = false
     @State private var showFullscreenWaveform: Bool = false
+    @State private var showGainSettings: Bool = false
 
     // Switch between Digital / Analog UI
     @State private var filterControlMode: FilterControlMode = .digital
@@ -194,6 +195,17 @@ struct OscopeMainView: View {
                 Spacer()
 
                 HStack(spacing: 10) {
+                    Button {
+                        showGainSettings = true
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 14, weight: .semibold))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.primary)
+                    .frame(width: 28, height: 28)
+                    .accessibilityLabel("增益设置")
+
                     Button {
                         showAudioImporter = true
                     } label: {
@@ -433,6 +445,11 @@ struct OscopeMainView: View {
                 maxFilteredAmpScale: maxFilteredAmpScale,
                 quantizeScale: quantizeScale
             )
+        }
+        .sheet(isPresented: $showGainSettings) {
+            GainSettingsView(audio: audio)
+                .presentationDetents([.height(240)])
+                .presentationDragIndicator(.visible)
         }
     }
 
@@ -2107,5 +2124,86 @@ private struct OscopeMainViewEventModifiers: ViewModifier {
 
     func body(content: Content) -> some View {
         view.applyEventModifiers(to: content)
+    }
+}
+
+// MARK: - 增益范围设置
+
+fileprivate struct GainSettingsView: View {
+    @ObservedObject var audio: AudioEngineManager
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var minDb: Double
+    @State private var maxDb: Double
+
+    init(audio: AudioEngineManager) {
+        self.audio = audio
+        _minDb = State(initialValue: 20.0 * log10(audio.filteredGainMinMultiplier))
+        _maxDb = State(initialValue: 20.0 * log10(audio.filteredGainMaxMultiplier))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("增益范围设置")
+                    .font(.headline)
+                Spacer()
+                Button("恢复默认") {
+                    minDb = -16.0
+                    maxDb = 32.0
+                }
+                .font(.callout)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button("完成") {
+                    apply()
+                    dismiss()
+                }
+                .font(.callout)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+            }
+
+            GroupBox {
+                VStack(spacing: 12) {
+                    VStack(spacing: 4) {
+                        HStack {
+                            Text("最小增益")
+                            Spacer()
+                            Text(String(format: "%.1f dB (%.3fx)", minDb, dBToMultiplier(minDb)))
+                                .font(.system(.body, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                        Slider(value: $minDb, in: -60...(-3), step: 0.5)
+                    }
+
+                    VStack(spacing: 4) {
+                        HStack {
+                            Text("最大增益")
+                            Spacer()
+                            Text(String(format: "%.1f dB (%.1fx)", maxDb, dBToMultiplier(maxDb)))
+                                .font(.system(.body, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                        Slider(value: $maxDb, in: 3...60, step: 0.5)
+                    }
+                }
+            }
+        }
+        .padding()
+    }
+
+    private func apply() {
+        let minM = dBToMultiplier(minDb)
+        let maxM = dBToMultiplier(maxDb)
+        if minM < maxM {
+            audio.filteredGainMinMultiplier = minM
+            audio.filteredGainMaxMultiplier = maxM
+        }
+    }
+
+    private func dBToMultiplier(_ db: Double) -> Double {
+        pow(10.0, db / 20.0)
     }
 }

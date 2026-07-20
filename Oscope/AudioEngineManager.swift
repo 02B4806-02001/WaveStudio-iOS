@@ -4,10 +4,20 @@ import os
 
 final class AudioEngineManager: ObservableObject {
     // Published state for UI
-    private static let filteredGainMinMultiplier: Double = pow(10.0, -16.0 / 20.0)
-    private static let filteredGainMaxMultiplier: Double = pow(10.0, 32.0 / 20.0)
-    private static let filteredGainDefaultSliderValue: Double = log(1.0 / filteredGainMinMultiplier) / log(filteredGainMaxMultiplier / filteredGainMinMultiplier)
     private static let filteredGainSnapRange: ClosedRange<Double> = 0.95...1.05
+
+    /// Minimum gain multiplier, settable by the user. Default = -16 dB ≈ 0.158
+    @Published var filteredGainMinMultiplier: Double = pow(10.0, -16.0 / 20.0) {
+        didSet { updateFilteredGainSlider() }
+    }
+    /// Maximum gain multiplier, settable by the user. Default = +32 dB ≈ 39.8
+    @Published var filteredGainMaxMultiplier: Double = pow(10.0, 32.0 / 20.0) {
+        didSet { updateFilteredGainSlider() }
+    }
+
+    private var filteredGainDefaultSliderValue: Double {
+        log(1.0 / filteredGainMinMultiplier) / log(filteredGainMaxMultiplier / filteredGainMinMultiplier)
+    }
 
     private let triggerRenderRefineMaxOffsetRatio: Double = 0.10
     private let triggerRenderRefineMaxOffsetSamples: Int = 18
@@ -317,16 +327,16 @@ final class AudioEngineManager: ObservableObject {
     @Published var filteredGainDb: Double = 0.0
     @Published var filteredGainSliderValue: Double = 0.0 {
         didSet {
-            let snappedSlider = Self.snappedFilteredGainSliderValue(filteredGainSliderValue)
+            let snappedSlider = snappedFilteredGainSliderValue(filteredGainSliderValue)
             if abs(snappedSlider - filteredGainSliderValue) > 0.000_000_1 {
                 filteredGainSliderValue = snappedSlider
                 return
         }
-            filteredGainDb = Self.filteredGainDbFromSlider(filteredGainSliderValue)
+            filteredGainDb = filteredGainDbFromSlider(filteredGainSliderValue)
         }
     }
     var filteredGainMultiplier: Double {
-        Self.filteredGainMultiplierFromSlider(filteredGainSliderValue)
+        filteredGainMultiplierFromSlider(filteredGainSliderValue)
     }
 
     // MARK: - Filter parameters (wired into DSP)
@@ -1263,39 +1273,47 @@ final class AudioEngineManager: ObservableObject {
     func resetAmpScale() { ampScale = 1.0 }
     func resetFilteredAmpScale() { filteredAmpScale = 1.0 }
     func resetFilteredGainDb() {
-        filteredGainSliderValue = Self.filteredGainDefaultSliderValue
+        filteredGainSliderValue = filteredGainDefaultSliderValue
         filteredGainDb = 0.0
     }
 
     // MARK: - Gain mapping
-    private static func filteredGainMultiplierFromSlider(_ v: Double) -> Double {
+    private func filteredGainMultiplierFromSlider(_ v: Double) -> Double {
         let x = min(max(v, 0.0), 1.0)
         let minMultiplier = filteredGainMinMultiplier
         let maxMultiplier = filteredGainMaxMultiplier
         let minLog = log(minMultiplier)
         let maxLog = log(maxMultiplier)
         let multiplier = exp(minLog + (maxLog - minLog) * x)
-        if filteredGainSnapRange.contains(multiplier) {
+        if Self.filteredGainSnapRange.contains(multiplier) {
             return 1.0
         }
         return multiplier
     }
 
-    private static func filteredGainDbFromSlider(_ v: Double) -> Double {
+    private func filteredGainDbFromSlider(_ v: Double) -> Double {
         20.0 * log10(filteredGainMultiplierFromSlider(v))
     }
 
-    private static func snappedFilteredGainSliderValue(_ value: Double) -> Double {
+    private func snappedFilteredGainSliderValue(_ value: Double) -> Double {
         let clamped = min(max(value, 0.0), 1.0)
         let minMultiplier = filteredGainMinMultiplier
         let maxMultiplier = filteredGainMaxMultiplier
         let minLog = log(minMultiplier)
         let maxLog = log(maxMultiplier)
         let multiplier = exp(minLog + (maxLog - minLog) * clamped)
-        if filteredGainSnapRange.contains(multiplier) {
+        if Self.filteredGainSnapRange.contains(multiplier) {
             return filteredGainDefaultSliderValue
         }
         return clamped
+    }
+
+    /// Call when min/max range changes — reclamp current slider value.
+    private func updateFilteredGainSlider() {
+        let dv = filteredGainDefaultSliderValue
+        // Re-apply the current slider value triggering didSet which calls snappedFilteredGainSliderValue
+        let old = filteredGainSliderValue
+        filteredGainSliderValue = old
     }
 
     // MARK: - Header actions
