@@ -468,7 +468,7 @@ final class AudioEngineManager: ObservableObject {
     private var uiTimer: DispatchSourceTimer?
     private let uiQueue = DispatchQueue(label: "com.st.Oscope.uiWaveformTimer", qos: .userInitiated)
     private let uiPublishInterval: Double = 1.0 / 20.0
-    private let uiPublishIntervalWhenTriggerEnabled: Double = 1.0 / 15.0
+    private let uiPublishIntervalWhenTriggerEnabled: Double = 1.0 / 20.0
     private var lastWaveformPublishTime: CFAbsoluteTime = 0
     private var triggerDisplayCache: [Float] = []
     private var triggerDisplayCacheNeeded: Int = 0

@@ -15,7 +15,7 @@ struct OscopeMainView: View {
     private let showsTopDebugInfo = false
     private let mainControlButtonStyle = OscopeFlatButtonStyle()
     private let mainProminentControlButtonStyle = OscopeFlatButtonStyle(variant: .active)
-    private let filteredGainDisplayMinMultiplier: Double = 0.16
+    private let filteredGainDisplayMinMultiplier: Double = 0.02
 
     @State private var windowMs: Double = 25
     @State private var timeSliderValue: Double = 0.0
@@ -480,7 +480,7 @@ struct OscopeMainView: View {
                         let hz = Self.extraHpHzFromSlider(extraHighPassSliderValues[i])
                         audio.highPassExtraCutoffs[i] = (hz * 10).rounded() / 10
                     }
-                }
+            999    }
 
                 audio.reloadRecordingsFromDisk()
             }
@@ -2175,7 +2175,7 @@ fileprivate struct GainSettingsView: View {
                                 .font(.system(.body, design: .monospaced))
                                 .foregroundStyle(.secondary)
                         }
-                        Slider(value: $minDb, in: -60...(-3), step: 0.5)
+                        Slider(value: $minDb, in: -60...(-3), step: 1.0)
                     }
 
                     VStack(spacing: 4) {
@@ -2186,7 +2186,7 @@ fileprivate struct GainSettingsView: View {
                                 .font(.system(.body, design: .monospaced))
                                 .foregroundStyle(.secondary)
                         }
-                        Slider(value: $maxDb, in: 3...60, step: 0.5)
+                        Slider(value: $maxDb, in: 10...60, step: 1.0)
                     }
                 }
             }
