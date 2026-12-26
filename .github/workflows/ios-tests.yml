@@ -1,0 +1,45 @@
+name: iOS simulator tests
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and run unit and UI tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          simulator=$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          choices = []
+          for runtime, devices in json.load(sys.stdin)["devices"].items():
+              if ".iOS-" not in runtime:
+                  continue
+              version = tuple(map(int, runtime.split(".iOS-")[1].split("-")))
+              if version >= (18, 2):
+                  choices.extend((version, d["udid"]) for d in devices if d["name"].startswith("iPhone"))
+          if not choices:
+              sys.exit("An iPhone simulator with iOS 18.2 or newer is required")
+          print(max(choices)[1])
+          ')
+          xcodebuild test -project Oscope.xcodeproj -scheme Oscope \
+            -destination "platform=iOS Simulator,id=$simulator" \
+            -parallel-testing-enabled NO \
+            -only-testing:OscopeTests -only-testing:OscopeUITests \
+            -resultBundlePath "$RUNNER_TEMP/Oscope.xcresult"
+
+      - name: Save test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Oscope-test-results
+          path: ${{ runner.temp }}/Oscope.xcresult
+          retention-days: 3
