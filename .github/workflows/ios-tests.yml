@@ -1,15 +1,9 @@
 name: iOS simulator tests
 on:
   workflow_dispatch:
-    inputs:
-      diagnose_run:
-        description: Optional previous run ID to inspect for Xcode errors
-        required: false
-        type: string
 
 permissions:
   contents: read
-  actions: read
 
 jobs:
   test:
@@ -18,21 +12,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Inspect previous Xcode errors
-        if: inputs.diagnose_run != ''
-        env:
-          RUN_ID: ${{ inputs.diagnose_run }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh run view "$RUN_ID" --log-failed > "$RUNNER_TEMP/previous.log"
-          grep -Ei 'xcodebuild: error:|not installed|not supported|ineligible|unable to find' "$RUNNER_TEMP/previous.log" |
-            head -20 | while IFS= read -r line; do echo "::notice::$line"; done
-        continue-on-error: true
-
       - name: Build and run unit and UI tests
         shell: bash
         run: |
           set -euo pipefail
+          export DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer
           xcodebuild -version
           xcodebuild -project Oscope.xcodeproj -scheme Oscope -showdestinations > "$RUNNER_TEMP/destinations"
           cat "$RUNNER_TEMP/destinations"
@@ -43,6 +27,7 @@ jobs:
 
           destinations = Path(sys.argv[1]).read_text().split("Ineligible destinations")[0]
           for line in destinations.splitlines():
+              line = re.sub(r":\s+", ":", line)
               if "platform:iOS Simulator" in line and "name:iPhone" in line:
                   match = re.search(r"id:([0-9A-Fa-f-]{36})", line)
                   if match:
